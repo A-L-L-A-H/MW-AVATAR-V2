@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { Suspense } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { ContactForm } from '@/components/site-shell'
 import { RadarWorkbench } from '@/components/radar-workbench'
@@ -174,7 +175,7 @@ function ServicePage({locale,serviceKey}:{locale:Locale;serviceKey:string}){
       <section className="service-end">
         <span>{locale === 'id' ? 'BINGUNG MASUK BIDANG YANG MANA?' : 'NOT SURE WHICH DISCIPLINE FITS?'}</span>
         <p>{locale === 'id' ? 'Ceritain aja dulu yang lagi kejadian. Nanti kita petain bareng tanpa ribet.' : 'Tell us what is happening first. We will map out the shape of it together.'}</p>
-        <Link className="button button-dark" href={localizedPath(locale, 'contact')}>
+        <Link className="button button-dark" href={localizedPath(locale, `contact?topic=${encodeURIComponent(serviceKey)}`)}>
           {locale === 'id' ? 'Ngobrolin proyek' : 'Talk through a project'}<ArrowUpRight size={17} />
         </Link>
       </section>
@@ -192,17 +193,33 @@ function WorkshopPage({locale}:{locale:Locale}){
           <span className="mono-label">{t.kicker}</span>
           <h2>{t.title2.map((line, i) => <span key={line}>{i > 0 && <br />}{line}</span>)}</h2>
         </div>
-        <div className="empty-note">
-          <div className="empty-index">
-            <span>OPEN SLOT 001</span>
-            <i className="split-slash" aria-hidden="true" />
-            <span>{locale === 'id' ? 'BELUM DITERBITKAN' : 'UNPUBLISHED'}</span>
+        <div className="workshop-notes-ledger">
+          {t.notes.map((note) => (
+            <article className="field-note-row" key={note.id}>
+              <div className="field-note-meta">
+                <span>{note.id}</span>
+                <i className="split-slash" aria-hidden="true" />
+                <span>{note.tag}</span>
+              </div>
+              <h3>{note.title}</h3>
+              <p>{note.summary}</p>
+              <Link href={localizedPath(locale, note.href)} className="text-link">
+                {note.linkLabel}<ArrowUpRight size={15} />
+              </Link>
+            </article>
+          ))}
+          <div className="empty-note empty-note-slot">
+            <div className="empty-index">
+              <span>OPEN SLOT 004</span>
+              <i className="split-slash" aria-hidden="true" />
+              <span>{locale === 'id' ? 'BELUM DITERBITKAN' : 'UNPUBLISHED'}</span>
+            </div>
+            <h3>{t.empty}</h3>
+            <p>{t.emptyCopy}</p>
+            <Link href={localizedPath(locale, 'contact')} className="text-link">
+              {t.action}<ArrowUpRight size={16} />
+            </Link>
           </div>
-          <h3>{t.empty}</h3>
-          <p>{t.emptyCopy}</p>
-          <Link href={localizedPath(locale, 'contact')} className="text-link">
-            {t.action}<ArrowUpRight size={16} />
-          </Link>
         </div>
       </section>
     </main>
@@ -245,7 +262,9 @@ function ContactPage({locale}:{locale:Locale}){
             <a href={`mailto:${email}`}>{email} <ArrowUpRight size={15} /></a>
           </div>
         </div>
-        <ContactForm locale={locale} />
+        <Suspense fallback={null}>
+          <ContactForm locale={locale} />
+        </Suspense>
       </section>
     </main>
   )

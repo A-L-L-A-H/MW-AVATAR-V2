@@ -10,9 +10,6 @@ const nextConfig = {
   turbopack: {
     root: monorepoRoot,
   },
-  images: {
-    unoptimized: true,
-  },
   async headers() {
     return [{
       source: '/(.*)',

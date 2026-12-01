@@ -106,10 +106,39 @@ const en = {
       label: 'WORKSHOP / OPEN NOTEBOOK',
       title: ['CURIOSITY IS', 'PART OF THE JOB.'],
       desc: 'We take things apart properly so we can put better ones back together.',
-      kicker: 'FIELD NOTES / PROTOTYPES / EXPERIMENTS',
-      title2: ['THE BENCH IS', 'WARMING UP FOR', 'SOMETHING.'],
-      empty: 'Nothing published. Yet.',
-      emptyCopy: 'This is where real experiments, prototypes, open-source utilities, and honest field notes land. No filler projects, no invented lab stats. When it is useful and solid, it goes on the shelf.',
+      kicker: 'FIELD NOTES / REAL DECISIONS FROM THE BENCH',
+      title2: ['NOTES FROM', 'REAL BUILDS,', 'NOT PITCH DECKS.'],
+      notes: [
+        {
+          id: 'NOTE 001',
+          tag: 'GO ENGINE // APPS/RADAR',
+          title: 'Why RADAR runs on zero-dependency standard-library Go',
+          summary:
+            'One static binary, instant startup, and zero supply-chain drama. A network tool meant to sit quietly beside a MikroTik router should not drag 400 megabytes of transitive packages onto your machine.',
+          linkLabel: 'Inspect RADAR workbench',
+          href: 'products/radar',
+        },
+        {
+          id: 'NOTE 002',
+          tag: 'ETHICS // OBSERVABILITY',
+          title: 'Why we refuse to decrypt HTTPS traffic',
+          summary:
+            'Router metadata (DNS, DHCP, SNI, counters) already tells you what is eating bandwidth or breaking routes. Cracking open private TLS payloads crosses a line we do not cross—clean hands matter more than nosy features.',
+          linkLabel: 'See how RADAR classifies signals',
+          href: 'products/radar',
+        },
+        {
+          id: 'NOTE 003',
+          tag: 'IDENTITY // 22° SPLIT-A',
+          title: 'A design system built from one 22-degree cut',
+          summary:
+            'No glassmorphism, no glowing AI gradients, no fake social proof. The Split-A crossbar angle drives the layout highlights, schematics, and footer colophon so every page feels cut from the same workshop sheet.',
+          linkLabel: 'Open the hidden brand studies',
+          href: 'brand-studies',
+        },
+      ],
+      empty: 'Slot 004 — Open.',
+      emptyCopy: 'Next note goes up only when an actual prototype, open-source utility, or field fix earns its spot on the shelf.',
       action: 'Ask what we are tinkering on',
     },
     about: {
@@ -309,10 +338,39 @@ const id = {
       label: 'LOKAKARYA / BUKU CATATAN',
       title: ['KEPO ITU', 'BAGIAN DARI KERJA.'],
       desc: 'Kami bongkar dulu biar ngerti, lalu bangun ulang dengan cara yang lebih rapi dan nggak nyusahin.',
-      kicker: 'CATATAN LAPANGAN / PROTOTIPE / EKSPERIMEN',
-      title2: ['MEJA KERJA', 'LAGI DIPANASIN', 'BUAT SESUATU.'],
-      empty: 'Belum ada yang dipajang. Santai.',
-      emptyCopy: 'Di sini nanti tempat eksperimen beneran, prototipe, tools open-source, dan catatan lapangan. Nggak ada proyek pajangan atau hasil lab karangan. Kalau sudah matang dan bermanfaat, baru kami taruh di sini.',
+      kicker: 'CATATAN LAPANGAN / KEPUTUSAN NYATA DI BENGKEL',
+      title2: ['CATATAN DARI', 'KERJA NYATA,', 'BUKAN SLIDE HALU.'],
+      notes: [
+        {
+          id: 'NOTE 001',
+          tag: 'MESIN GO // APPS/RADAR',
+          title: 'Kenapa RADAR ditulis pakai Go murni tanpa dependency eksternal',
+          summary:
+            'Satu biner statis, nyala instan, dan bebas drama rantai paket. Alat jaringan yang tugasnya nongkrong tenang di sebelah MikroTik nggak seharusnya nyedot ratusan megabita library cuma buat baca log DNS.',
+          linkLabel: 'Lihat meja kerja RADAR',
+          href: 'products/radar',
+        },
+        {
+          id: 'NOTE 002',
+          tag: 'ADAB // OBSERVABILITAS',
+          title: 'Kenapa kami menolak dekripsi lalu lintas HTTPS',
+          summary:
+            'Metadata router (DNS, DHCP, SNI, counter) sudah lebih dari cukup buat tahu siapa yang bikin bandwidth penuh. Membongkar isi paket terenkripsi orang lain melewati batas adab — tangan bersih lebih penting daripada fitur sok canggih.',
+          linkLabel: 'Cek cara kerja klasifikasi RADAR',
+          href: 'products/radar',
+        },
+        {
+          id: 'NOTE 003',
+          tag: 'IDENTITAS // 22° SPLIT-A',
+          title: 'Sistem desain yang lahir dari satu potongan 22 derajat',
+          summary:
+            'Tanpa glassmorphism, tanpa gradient mengilap ala template startup, tanpa testimoni palsu. Sudut palang Split-A dipakai konsisten di sorotan judul, skema teknis, sampai kolofon footer biar semuanya terasa dari satu bengkel.',
+          linkLabel: 'Intip studi identitas tersembunyi',
+          href: 'brand-studies',
+        },
+      ],
+      empty: 'Slot 004 — Masih kosong.',
+      emptyCopy: 'Catatan berikutnya baru naik kalau ada prototipe, utilitas open-source, atau temuan lapangan yang memang sudah matang dan kepake.',
       action: 'Tanya lagi ngoprek apa',
     },
     about: {

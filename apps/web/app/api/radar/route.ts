@@ -8,11 +8,20 @@ import {
   type RadarDevice,
   type RadarObservation,
 } from '@/lib/radar-engine'
+import { validateRadarDaemonUrl } from '@/lib/workshop-utils'
 
 const MAX_INGEST_LINES = 500
 const MAX_LABEL_LENGTH = 80
 const MAX_DOMAIN_LENGTH = 253
 const MAX_STORED_OBSERVATIONS = 2000
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, max-age=0',
+} as const
+
+function jsonNoStore(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: NO_STORE_HEADERS })
+}
 
 interface LocalRadarState {
   devices: Map<string, RadarDevice>
@@ -43,22 +52,8 @@ function resetLocalState(): LocalRadarState {
   return globalForRadar.__avatarRadarState
 }
 
-function getValidatedGoDaemonBaseUrl(): string | null {
-  const raw = process.env.RADAR_API_URL?.trim()
-  if (!raw) return null
-  try {
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null
-    }
-    return parsed.origin
-  } catch {
-    return null
-  }
-}
-
 async function tryGoDaemon(path: string, init?: RequestInit): Promise<Response | null> {
-  const baseUrl = getValidatedGoDaemonBaseUrl()
+  const baseUrl = validateRadarDaemonUrl(process.env.RADAR_API_URL)
   if (!baseUrl) return null
   try {
     const res = await fetch(`${baseUrl}${path}`, {
@@ -80,16 +75,16 @@ export async function GET(request: NextRequest) {
 
   if (reportFormat) {
     if (reportFormat !== 'json' && reportFormat !== 'csv' && reportFormat !== 'markdown') {
-      return NextResponse.json(
+      return jsonNoStore(
         { error: 'Invalid report format. Expected json, csv, or markdown.' },
-        { status: 400 },
+        400,
       )
     }
 
     const daemonRes = await tryGoDaemon(`/api/v1/report?format=${encodeURIComponent(reportFormat)}`)
     if (daemonRes && daemonRes.ok) {
       const body = await daemonRes.text()
-      return NextResponse.json({
+      return jsonNoStore({
         source: 'go-daemon',
         format: reportFormat,
         body,
@@ -104,7 +99,7 @@ export async function GET(request: NextRequest) {
       'radar-go-mirror',
     )
     const report = formatUsageReport(overview, reportFormat)
-    return NextResponse.json({
+    return jsonNoStore({
       source: 'local-mirror',
       format: reportFormat,
       body: report.body,
@@ -114,7 +109,7 @@ export async function GET(request: NextRequest) {
   const daemonRes = await tryGoDaemon('/api/v1/overview')
   if (daemonRes && daemonRes.ok) {
     const overview = await daemonRes.json()
-    return NextResponse.json({ source: 'go-daemon', overview })
+    return jsonNoStore({ source: 'go-daemon', overview })
   }
 
   const state = getLocalState()
@@ -124,7 +119,7 @@ export async function GET(request: NextRequest) {
     new Date(),
     'radar-go-mirror',
   )
-  return NextResponse.json({ source: 'local-mirror', overview })
+  return jsonNoStore({ source: 'local-mirror', overview })
 }
 
 export async function POST(request: NextRequest) {
@@ -132,7 +127,7 @@ export async function POST(request: NextRequest) {
   try {
     payload = (await request.json()) as Record<string, unknown>
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 })
+    return jsonNoStore({ error: 'Invalid JSON request body.' }, 400)
   }
 
   const action = typeof payload.action === 'string' ? payload.action.trim() : ''
@@ -140,10 +135,7 @@ export async function POST(request: NextRequest) {
   if (action === 'classify') {
     const domain = typeof payload.domain === 'string' ? payload.domain.trim() : ''
     if (!domain || domain.length > MAX_DOMAIN_LENGTH) {
-      return NextResponse.json(
-        { error: 'Domain must be between 1 and 253 characters.' },
-        { status: 400 },
-      )
+      return jsonNoStore({ error: 'Domain must be between 1 and 253 characters.' }, 400)
     }
 
     const daemonRes = await tryGoDaemon('/api/v1/classify', {
@@ -153,10 +145,10 @@ export async function POST(request: NextRequest) {
     })
     if (daemonRes && daemonRes.ok) {
       const result = await daemonRes.json()
-      return NextResponse.json({ source: 'go-daemon', result })
+      return jsonNoStore({ source: 'go-daemon', result })
     }
 
-    return NextResponse.json({
+    return jsonNoStore({
       source: 'local-mirror',
       result: classifyDomain(domain),
     })
@@ -170,12 +162,12 @@ export async function POST(request: NextRequest) {
         : 'rb5009-workshop'
 
     if (!rawLog.trim()) {
-      return NextResponse.json({ error: 'Log input cannot be empty.' }, { status: 400 })
+      return jsonNoStore({ error: 'Log input cannot be empty.' }, 400)
     }
     if (rawLog.split(/\r?\n/).length > MAX_INGEST_LINES) {
-      return NextResponse.json(
+      return jsonNoStore(
         { error: `Maximum ${MAX_INGEST_LINES} lines per ingest batch.` },
-        { status: 400 },
+        400,
       )
     }
 
@@ -187,22 +179,22 @@ export async function POST(request: NextRequest) {
     if (daemonRes) {
       const data = await daemonRes.json()
       if (!daemonRes.ok) {
-        return NextResponse.json(
+        return jsonNoStore(
           { error: data.error || 'Failed to ingest MikroTik log lines.' },
-          { status: daemonRes.status },
+          daemonRes.status,
         )
       }
-      return NextResponse.json({ source: 'go-daemon', ...data })
+      return jsonNoStore({ source: 'go-daemon', ...data })
     }
 
     const batch = parseMikrotikLines(rawLog, router, new Date())
     if (batch.devices.length === 0 && batch.observations.length === 0) {
-      return NextResponse.json(
+      return jsonNoStore(
         {
           error:
-            'No valid MikroTik DNS, DHCP, firewall, or CSV lines found. Load the sample format to inspect syntax.',
+            'No valid MikroTik DNS, DHCP, firewall, or CSV lines found. Load a scenario preset to inspect syntax.',
         },
-        { status: 400 },
+        400,
       )
     }
 
@@ -260,7 +252,7 @@ export async function POST(request: NextRequest) {
       'radar-go-mirror',
     )
 
-    return NextResponse.json({
+    return jsonNoStore({
       source: 'local-mirror',
       result: {
         parsedCount: batch.observations.length + batch.devices.length,
@@ -280,22 +272,22 @@ export async function POST(request: NextRequest) {
     const group = typeof payload.group === 'string' ? payload.group.trim() : ''
 
     if (!deviceId) {
-      return NextResponse.json({ error: 'deviceId is required.' }, { status: 400 })
+      return jsonNoStore({ error: 'deviceId is required.' }, 400)
     }
     if (
       label.length > MAX_LABEL_LENGTH ||
       owner.length > MAX_LABEL_LENGTH ||
       group.length > MAX_LABEL_LENGTH
     ) {
-      return NextResponse.json(
+      return jsonNoStore(
         { error: `Label, owner, and group must be ${MAX_LABEL_LENGTH} characters or fewer.` },
-        { status: 400 },
+        400,
       )
     }
     if (!label && !owner && !group) {
-      return NextResponse.json(
+      return jsonNoStore(
         { error: 'Provide at least a device label, owner, or group.' },
-        { status: 400 },
+        400,
       )
     }
 
@@ -307,18 +299,18 @@ export async function POST(request: NextRequest) {
     if (daemonRes) {
       const data = await daemonRes.json()
       if (!daemonRes.ok) {
-        return NextResponse.json(
+        return jsonNoStore(
           { error: data.error || 'Failed to update device mapping.' },
-          { status: daemonRes.status },
+          daemonRes.status,
         )
       }
-      return NextResponse.json({ source: 'go-daemon', ...data })
+      return jsonNoStore({ source: 'go-daemon', ...data })
     }
 
     const state = getLocalState()
     const existing = state.devices.get(deviceId)
     if (!existing) {
-      return NextResponse.json({ error: 'Device not found.' }, { status: 404 })
+      return jsonNoStore({ error: 'Device not found.' }, 404)
     }
 
     const updated: RadarDevice = {
@@ -338,7 +330,7 @@ export async function POST(request: NextRequest) {
       new Date(),
       'radar-go-mirror',
     )
-    return NextResponse.json({ source: 'local-mirror', device: updated, overview })
+    return jsonNoStore({ source: 'local-mirror', device: updated, overview })
   }
 
   if (action === 'reset') {
@@ -349,8 +341,8 @@ export async function POST(request: NextRequest) {
       new Date(),
       'radar-go-mirror',
     )
-    return NextResponse.json({ source: 'local-mirror', overview })
+    return jsonNoStore({ source: 'local-mirror', overview })
   }
 
-  return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 })
+  return jsonNoStore({ error: 'Unsupported action.' }, 400)
 }

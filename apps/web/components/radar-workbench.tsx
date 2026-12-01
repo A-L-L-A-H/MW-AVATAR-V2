@@ -20,6 +20,10 @@ import {
   type RadarIngestResult,
   type RadarOverview,
 } from '@/lib/radar-engine'
+import {
+  generateMikrotikScript,
+  RADAR_SCENARIO_PRESETS,
+} from '@/lib/workshop-utils'
 
 type ToolTab = 'ingest' | 'classify' | 'report' | 'go-cli'
 type ReportFormat = 'markdown' | 'csv' | 'json'
@@ -28,9 +32,9 @@ const copyByLocale = {
   en: {
     kickerLeft: 'RADAR / LIVE WORKBENCH',
     kickerRight: 'APPS/RADAR (GO) + APPS/WEB (NEXT.JS)',
-    title: 'OBSERVE THE ROUTER SIGNALS.',
+    title: 'READ THE ROUTER. SKIP THE SNOOPING.',
     subtitle:
-      'Interactive MikroTik-first workbench. Connects to a local Go daemon when RADAR_API_URL is configured, or runs the identical offline mirror right here.',
+      'MikroTik-first live workbench. Talks to your local Go daemon when RADAR_API_URL is set, or runs the identical offline mirror right here — metadata only, never decrypted HTTPS.',
     sourceGo: 'ENGINE: APPS/RADAR GO DAEMON',
     sourceMirror: 'ENGINE: OFFLINE MIRROR (GO-COMPATIBLE)',
     refresh: 'Refresh',
@@ -44,7 +48,7 @@ const copyByLocale = {
     trafficTitle: '12-HOUR TRAFFIC PATTERN',
     trafficNote: 'RX / TX volume aggregated by UTC hour from router signals',
     categoriesTitle: 'OBSERVABLE DOMAIN CATEGORIES',
-    categoriesNote: 'Click a category to filter signals. HTTPS payloads are never decrypted.',
+    categoriesNote: 'Click a category to filter signals. HTTPS payloads stay untouched.',
     devicesTitle: 'DEVICE & USER IDENTITY MAPPING',
     devicesSearch: 'Filter by label, owner, IP, or MAC...',
     allDevices: 'All devices',
@@ -65,13 +69,14 @@ const copyByLocale = {
       ingest: 'MikroTik Ingest',
       classify: 'Domain Classifier',
       report: 'Usage Report',
-      'go-cli': 'Go CLI',
+      'go-cli': 'Go CLI & RouterOS',
     },
     ingestRouter: 'Router label',
     ingestInput: 'RouterOS syslog, DNS query, DHCP lease, or CSV lines',
-    loadSample: 'Load MikroTik sample',
+    presetLabel: 'Load real-world preset',
+    loadSample: 'Default sample',
     ingestSubmit: 'Ingest & analyze',
-    ingestSuccess: 'Ingested signals successfully.',
+    ingestSuccess: 'Signals analyzed cleanly.',
     classifyLabel: 'Observable domain or URL',
     classifyPlaceholder: 'e.g. api.github.com, rr1.googlevideo.com, nas.lan',
     classifySubmit: 'Classify domain',
@@ -87,28 +92,33 @@ const copyByLocale = {
     noSignals: 'No signals match the active filter.',
     loading: 'Loading RADAR telemetry...',
     goIntro:
-      'apps/radar is a zero-dependency Go 1.23+ binary designed for local desktop and self-hosted VPS deployments. Run it alongside apps/web or standalone via CLI.',
+      'apps/radar is a zero-dependency Go 1.23+ binary built for local desktops and self-hosted VPS boxes. Generate a ready-to-paste RouterOS v7 script below or run the daemon standalone.',
+    rosTitle: 'MIKROTIK ROUTEROS V7 QUICK-SETUP',
+    rosHost: 'RADAR collector IP',
+    rosPort: 'Syslog UDP port',
+    rosCopy: 'Copy RouterOS script',
+    rosCopied: 'Script copied',
   },
   id: {
     kickerLeft: 'RADAR / MEJA KERJA LANGSUNG',
     kickerRight: 'APPS/RADAR (GO) + APPS/WEB (NEXT.JS)',
-    title: 'AMATI SINYAL ROUTER.',
+    title: 'BACA JEJAK ROUTER. TANPA NGINTIP.',
     subtitle:
-      'Meja kerja interaktif berbasis MikroTik. Terhubung ke daemon Go lokal saat RADAR_API_URL dikonfigurasi, atau berjalan memakai mesin cermin offline yang identik.',
+      'Meja kerja interaktif MikroTik-first. Nyambung ke daemon Go lokal kalau RADAR_API_URL diset, atau jalan pakai mesin cermin offline yang identik — murni metadata, tanpa bongkar HTTPS.',
     sourceGo: 'MESIN: DAEMON GO APPS/RADAR',
     sourceMirror: 'MESIN: CERMIN OFFLINE (KOMPATIBEL GO)',
     refresh: 'Muat ulang',
     reset: 'Reset contoh',
-    kpiRx: 'RX TERAMATI',
-    kpiTx: 'TX TERAMATI',
+    kpiRx: 'RX TERPANTAU',
+    kpiTx: 'TX TERPANTAU',
     kpiDevices: 'PERANGKAT TERPETA',
     kpiSignals: 'SINYAL METADATA',
     kpiTopCat: 'KATEGORI UTAMA',
     kpiPeak: 'JAM PUNCAK (UTC)',
     trafficTitle: 'POLA LALU LINTAS 12 JAM',
-    trafficNote: 'Volume RX / TX diagregasi per jam UTC dari sinyal router',
-    categoriesTitle: 'KATEGORI DOMAIN TERAMATI',
-    categoriesNote: 'Klik kategori untuk menyaring sinyal. Lalu lintas HTTPS tidak pernah didekripsi.',
+    trafficNote: 'Volume RX / TX diringkas per jam UTC dari sinyal router',
+    categoriesTitle: 'KATEGORI DOMAIN TERPANTAU',
+    categoriesNote: 'Klik kategori buat saring sinyal. Isi HTTPS nggak pernah disentuh.',
     devicesTitle: 'PEMETAAN IDENTITAS PERANGKAT & PENGGUNA',
     devicesSearch: 'Cari label, pemilik, IP, atau MAC...',
     allDevices: 'Semua perangkat',
@@ -129,14 +139,15 @@ const copyByLocale = {
       ingest: 'Ingest MikroTik',
       classify: 'Klasifikasi Domain',
       report: 'Laporan Penggunaan',
-      'go-cli': 'CLI Go',
+      'go-cli': 'CLI Go & RouterOS',
     },
     ingestRouter: 'Label router',
     ingestInput: 'Baris syslog RouterOS, kueri DNS, DHCP lease, atau CSV',
-    loadSample: 'Muat contoh MikroTik',
+    presetLabel: 'Muat skenario lapangan',
+    loadSample: 'Contoh standar',
     ingestSubmit: 'Ingest & analisis',
-    ingestSuccess: 'Sinyal berhasil dianalisis.',
-    classifyLabel: 'Domain atau URL yang diamati',
+    ingestSuccess: 'Sinyal beres dianalisis.',
+    classifyLabel: 'Domain atau URL yang terpantau',
     classifyPlaceholder: 'cth. api.github.com, rr1.googlevideo.com, nas.lan',
     classifySubmit: 'Klasifikasi domain',
     classifyRule: 'ATURAN COCOK',
@@ -146,12 +157,17 @@ const copyByLocale = {
     copyReport: 'Salin',
     copied: 'Tersalin',
     downloadReport: 'Unduh',
-    feedTitle: 'SINYAL TERAMATI TERBARU',
+    feedTitle: 'SINYAL TERPANTAU TERBARU',
     clearFilter: 'Hapus filter',
-    noSignals: 'Tidak ada sinyal yang cocok dengan filter aktif.',
+    noSignals: 'Belum ada sinyal yang cocok dengan filter aktif.',
     loading: 'Memuat telemetri RADAR...',
     goIntro:
-      'apps/radar adalah biner Go 1.23+ tanpa dependensi eksternal untuk desktop lokal maupun VPS self-hosted. Jalankan bersama apps/web atau mandiri lewat CLI.',
+      'apps/radar adalah biner Go 1.23+ tanpa dependency eksternal buat desktop lokal maupun VPS sendiri. Bikin skrip RouterOS v7 siap tempel di bawah atau jalanin daemon Go langsung.',
+    rosTitle: 'GENERATOR SKRIP MIKROTIK ROUTEROS V7',
+    rosHost: 'IP kolektor RADAR',
+    rosPort: 'Port UDP Syslog',
+    rosCopy: 'Salin skrip RouterOS',
+    rosCopied: 'Skrip tersalin',
   },
 } as const
 
@@ -196,6 +212,32 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
   const [reportBody, setReportBody] = useState('')
   const [reportBusy, setReportBusy] = useState(false)
   const [copiedReport, setCopiedReport] = useState(false)
+
+  // RouterOS quick-setup generator state
+  const [rosHost, setRosHost] = useState('192.168.88.10')
+  const [rosPort, setRosPort] = useState('5514')
+  const [copiedScript, setCopiedScript] = useState(false)
+
+  const mikrotikScript = useMemo(
+    () =>
+      generateMikrotikScript({
+        targetHost: rosHost,
+        syslogPort: Number.parseInt(rosPort, 10) || 5514,
+        routerIdentity: routerName,
+        includeDhcp: true,
+      }),
+    [rosHost, rosPort, routerName],
+  )
+
+  async function handleCopyScript() {
+    try {
+      await navigator.clipboard.writeText(mikrotikScript)
+      setCopiedScript(true)
+      setTimeout(() => setCopiedScript(false), 1800)
+    } catch {
+      // Ignore clipboard permission denials cleanly
+    }
+  }
 
   const fetchOverview = useCallback(async () => {
     setLoading(true)
@@ -730,6 +772,38 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
 
               {activeTab === 'ingest' && (
                 <form className="radar-tool-body" onSubmit={handleIngestSubmit}>
+                  <div className="radar-preset-bar">
+                    <span className="mono-label">{t.presetLabel}</span>
+                    <div className="radar-quick-domains">
+                      {RADAR_SCENARIO_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="radar-btn radar-btn-sm"
+                          onClick={() => {
+                            setRouterName(preset.router)
+                            setRawLog(preset.rawLog)
+                            setIngestError(null)
+                            setIngestNotice(null)
+                          }}
+                        >
+                          {locale === 'id' ? preset.labelId : preset.labelEn}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="radar-btn radar-btn-sm"
+                        onClick={() => {
+                          setRouterName('rb5009-workshop')
+                          setRawLog(SAMPLE_MIKROTIK_LOG)
+                          setIngestError(null)
+                          setIngestNotice(null)
+                        }}
+                      >
+                        {t.loadSample}
+                      </button>
+                    </div>
+                  </div>
                   <div className="radar-field-row">
                     <label>
                       {t.ingestRouter}
@@ -739,16 +813,6 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                         maxLength={80}
                       />
                     </label>
-                    <button
-                      type="button"
-                      className="radar-btn"
-                      onClick={() => {
-                        setRawLog(SAMPLE_MIKROTIK_LOG)
-                        setIngestError(null)
-                      }}
-                    >
-                      {t.loadSample}
-                    </button>
                   </div>
                   <label className="radar-stack-label">
                     {t.ingestInput}
@@ -868,14 +932,45 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
               {activeTab === 'go-cli' && (
                 <div className="radar-tool-body">
                   <p className="radar-go-intro">{t.goIntro}</p>
-                  <pre className="radar-code-preview">{`# Monorepo layout
-apps/
-├── web/              # Next.js 16 + RADAR Live Workbench
-└── radar/            # Go 1.23+ standard-library network analytics engine
-    ├── cmd/radar/    # CLI: serve | analyze | classify | report
-    └── internal/     # classifier, mikrotik, store, engine, server
 
-# Run Go unit tests & start local RADAR daemon (127.0.0.1:8787)
+                  <div className="radar-ros-gen">
+                    <div className="radar-report-bar">
+                      <span className="mono-label">{t.rosTitle}</span>
+                      <button
+                        type="button"
+                        className="radar-btn radar-btn-sm radar-btn-acid"
+                        onClick={() => void handleCopyScript()}
+                      >
+                        {copiedScript ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedScript ? t.rosCopied : t.rosCopy}
+                      </button>
+                    </div>
+                    <div className="radar-ros-fields">
+                      <label>
+                        {t.rosHost}
+                        <input
+                          value={rosHost}
+                          onChange={(e) => setRosHost(e.target.value)}
+                          maxLength={64}
+                          placeholder="192.168.88.10"
+                        />
+                      </label>
+                      <label>
+                        {t.rosPort}
+                        <input
+                          value={rosPort}
+                          onChange={(e) => setRosPort(e.target.value)}
+                          maxLength={5}
+                          placeholder="5514"
+                        />
+                      </label>
+                    </div>
+                    <pre className="radar-code-preview" data-testid="radar-ros-script">
+                      {mikrotikScript}
+                    </pre>
+                  </div>
+
+                  <pre className="radar-code-preview">{`# Run Go unit tests & start local RADAR daemon (127.0.0.1:8787)
 npm run radar:test
 npm run radar:serve
 

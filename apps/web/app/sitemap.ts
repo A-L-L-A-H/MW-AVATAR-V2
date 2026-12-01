@@ -14,7 +14,6 @@ const routes = [
   'workshop',
   'about',
   'contact',
-  'brand-studies',
 ] as const
 
 export default function sitemap(): MetadataRoute.Sitemap {
