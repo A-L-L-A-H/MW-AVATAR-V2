@@ -2,19 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Activity,
   Check,
   Copy,
   Download,
-  FileText,
   Pencil,
   RefreshCw,
   RotateCcw,
   Search,
-  Server,
-  ShieldCheck,
-  Terminal,
-  Upload,
   X,
 } from 'lucide-react'
 import type { Locale } from '@/lib/i18n'
@@ -438,8 +432,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
           <p>{t.subtitle}</p>
         </div>
         <div className="radar-wb-head-actions">
-          <span className="radar-engine-tag">
-            <Server size={13} />
+          <span className="radar-engine-note">
             {source === 'go-daemon' ? t.sourceGo : t.sourceMirror}
           </span>
           <div className="radar-wb-btn-row">
@@ -449,7 +442,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
               onClick={() => void fetchOverview()}
               disabled={loading}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={13} />
               {t.refresh}
             </button>
             <button
@@ -458,7 +451,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
               onClick={() => void handleReset()}
               disabled={loading}
             >
-              <RotateCcw size={14} />
+              <RotateCcw size={13} />
               {t.reset}
             </button>
           </div>
@@ -475,7 +468,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
         <div className="radar-loading">{t.loading}</div>
       ) : overview ? (
         <>
-          {/* KPI Grid */}
+          {/* Architectural Hairline Metric Strip (No floating SaaS cards) */}
           <div className="radar-kpi-grid" data-testid="radar-kpi-grid">
             <article className="radar-kpi-card">
               <span className="mono-label">{t.kpiRx}</span>
@@ -495,7 +488,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
             <article className="radar-kpi-card">
               <span className="mono-label">{t.kpiSignals}</span>
               <strong>{overview.totalSignals}</strong>
-              <small>DNS & METADATA</small>
+              <small>DNS &amp; METADATA</small>
             </article>
             <article className="radar-kpi-card radar-kpi-accent">
               <span className="mono-label">{t.kpiTopCat}</span>
@@ -512,7 +505,6 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                   <span className="mono-label">01 / {t.trafficTitle}</span>
                   <p className="radar-panel-sub">{t.trafficNote}</p>
                 </div>
-                <Activity size={16} />
               </div>
 
               <div className="radar-bars" role="img" aria-label={t.trafficTitle}>
@@ -544,7 +536,6 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                   <span className="mono-label">02 / {t.categoriesTitle}</span>
                   <p className="radar-panel-sub">{t.categoriesNote}</p>
                 </div>
-                <ShieldCheck size={16} />
               </div>
 
               <div className="radar-cat-list">
@@ -563,7 +554,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                       <div className="radar-cat-top">
                         <strong>{cat.category}</strong>
                         <span>
-                          {cat.sharePct.toFixed(1)}% · {formatBytes(cat.totalBytes)} ({cat.queries})
+                          {cat.sharePct.toFixed(1)}% · {formatBytes(cat.totalBytes)} · {cat.queries}
                         </span>
                       </div>
                       <div className="radar-cat-bar">
@@ -578,7 +569,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
           </div>
 
           {/* Device Identity Mapping Table */}
-          <div className="radar-panel">
+          <div className="radar-panel radar-panel-full">
             <div className="radar-panel-head radar-panel-head-wrap">
               <div>
                 <span className="mono-label">03 / {t.devicesTitle}</span>
@@ -694,9 +685,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                           <span>{dev.ip}</span>
                           <small>{dev.mac}</small>
                         </td>
-                        <td>
-                          <span className="radar-tag">{dev.topCategory}</span>
-                        </td>
+                        <td className="radar-cat-cell">{dev.topCategory}</td>
                         <td className="radar-mono-cell">{dev.queryCount}</td>
                         <td className="radar-mono-cell">
                           <span>{formatBytes(dev.rxBytes)}</span>
@@ -734,10 +723,6 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                     className={`radar-tab ${activeTab === tab ? 'is-active' : ''}`}
                     onClick={() => setActiveTab(tab)}
                   >
-                    {tab === 'ingest' && <Upload size={13} />}
-                    {tab === 'classify' && <ShieldCheck size={13} />}
-                    {tab === 'report' && <FileText size={13} />}
-                    {tab === 'go-cli' && <Terminal size={13} />}
                     {t.tabs[tab]}
                   </button>
                 ))}
@@ -785,7 +770,6 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                     </p>
                   )}
                   <button type="submit" className="radar-btn radar-btn-acid" disabled={ingestBusy}>
-                    <Upload size={14} />
                     {t.ingestSubmit}
                   </button>
                 </form>
@@ -932,11 +916,11 @@ go run ./cmd/radar classify api.github.com rr1.googlevideo.com`}</pre>
                     <li key={obs.id} className="radar-feed-item">
                       <div className="radar-feed-main">
                         <strong>{obs.domain}</strong>
-                        <span className="radar-tag">{obs.category}</span>
+                        <span className="radar-cat-cell">{obs.category}</span>
                       </div>
                       <div className="radar-feed-meta">
                         <span>
-                          {obs.deviceLabel} ({obs.sourceIp})
+                          {obs.deviceLabel} · {obs.sourceIp}
                         </span>
                         <span>
                           {obs.protocol}:{obs.port} · RX {formatBytes(obs.rxBytes)} / TX{' '}
