@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, Check, Copy, Mail, Menu, Moon, Sun, X } from 'lucide-react'
 import { AvatarLogo } from '@/components/brand/avatar-logo'
+import { AvatarSplitSpinner } from '@/components/brand/avatar-motion'
 import { localizedPath, messages, type Locale } from '@/lib/i18n'
 import { buildMailtoBrief, resolveContactTopic } from '@/lib/workshop-utils'
 import {
@@ -58,10 +59,12 @@ export function SiteHeader() {
   const quickRoutes = [
     { code: '00', label: locale === 'id' ? 'Beranda' : 'Home', href: localizedPath(locale) },
     { code: '01', label: 'RADAR — Live Workbench', href: localizedPath(locale, 'products/radar') },
-    { code: '02', label: locale === 'id' ? 'Layanan (CONNECT / HOST / BUILD / RUN)' : 'Services (CONNECT / HOST / BUILD / RUN)', href: localizedPath(locale, 'services') },
-    { code: '03', label: locale === 'id' ? 'Lokakarya & Catatan Lapangan' : 'Workshop & Field Notes', href: localizedPath(locale, 'workshop') },
-    { code: '04', label: locale === 'id' ? 'Tentang & Manifesto' : 'About & Manifesto', href: localizedPath(locale, 'about') },
-    { code: '05', label: locale === 'id' ? 'Kontak / Spill Masalah' : 'Contact / Spill the Mess', href: localizedPath(locale, 'contact') },
+    { code: '02', label: locale === 'id' ? 'E-ISP — Billing ISP Portabel' : 'E-ISP — Portable ISP Billing', href: localizedPath(locale, 'products/e-isp') },
+    { code: '03', label: locale === 'id' ? 'CALO — AI Router Publik (5 Alias)' : 'CALO — Public AI Router (5 Aliases)', href: localizedPath(locale, 'products/calo') },
+    { code: '04', label: locale === 'id' ? 'Layanan (CONNECT / HOST / BUILD / RUN)' : 'Services (CONNECT / HOST / BUILD / RUN)', href: localizedPath(locale, 'services') },
+    { code: '05', label: locale === 'id' ? 'Lokakarya & Catatan Lapangan' : 'Workshop & Field Notes', href: localizedPath(locale, 'workshop') },
+    { code: '06', label: locale === 'id' ? 'Tentang & Manifesto' : 'About & Manifesto', href: localizedPath(locale, 'about') },
+    { code: '07', label: locale === 'id' ? 'Kontak / Spill Masalah' : 'Contact / Spill the Mess', href: localizedPath(locale, 'contact') },
     { code: 'AD', label: locale === 'id' ? 'Admin — Konsol Operasi (RBAC)' : 'Admin — Operations Console (RBAC)', href: localizedPath(locale, 'admin') },
     { code: '99', label: locale === 'id' ? 'Studi Identitas Split-A (Hidden)' : 'Split-A Identity Studies (Hidden)', href: localizedPath(locale, 'brand-studies') },
   ]
@@ -149,7 +152,7 @@ export function SiteHeader() {
         >
           <div className="quick-jump-box" onClick={(e) => e.stopPropagation()}>
             <div className="quick-jump-head">
-              <span>AVATAR // QUICK JUMP</span>
+              <span>AVATAR · QUICK JUMP</span>
               <button
                 type="button"
                 className="quick-jump-close"
@@ -177,7 +180,7 @@ export function SiteHeader() {
               ))}
             </div>
             <div className="quick-jump-foot">
-              <span>UTC+7 // 06°S</span>
+              <span>ID · WIB (UTC+7) · 06°S</span>
               <span>A-L-L-A-H.COM X AVATAR.NET.ID</span>
             </div>
           </div>
@@ -198,7 +201,7 @@ function ThemeToggle({ locale }: LocaleProps) {
     document.documentElement.dataset.theme = next ? 'dark' : 'light'
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', next ? '#161815' : '#eae7dd')
+      ?.setAttribute('content', next ? '#0f1012' : '#faf9f7')
     document.cookie = `avatar_theme=${next ? 'dark' : 'light'}; path=/; max-age=31536000; SameSite=Lax`
   }
   return (
@@ -233,11 +236,11 @@ export function SiteFooter() {
           size={40}
           reversed
           href={localizedPath(locale)}
-          subtitle={locale === 'id' ? 'LOKAKARYA SISTEM INDEPENDEN' : 'INDEPENDENT SYSTEMS WORKSHOP'}
+          subtitle={locale === 'id' ? 'WARUNG OPREK INDEPENDEN' : 'INDEPENDENT WORKSHOP'}
           label={locale === 'id' ? 'Beranda AVATAR' : 'AVATAR home'}
         />
         <p>
-          {t.footerLine1}
+          {t.footerLine1}{' '}
           <br />
           {t.footerLine2}
         </p>
@@ -247,7 +250,7 @@ export function SiteFooter() {
         </Link>
       </div>
       <div className="footer-collab" aria-label="A-L-L-A-H.COM X AVATAR.NET.ID">
-        <span className="footer-collab-meta">UTC+7 // 06°S</span>
+        <span className="footer-collab-meta">06°S · WIB · MERAH PERAK</span>
         <div className="footer-collab-mark">
           <span>A-L-L-A-H.COM</span>
           <span className="footer-collab-x" aria-hidden="true">
@@ -258,7 +261,7 @@ export function SiteFooter() {
         <span className="footer-collab-meta">{t.built}</span>
       </div>
       <div className="footer-bottom">
-        <span>© {new Date().getFullYear()} AVATAR SYSTEMS WORKSHOP</span>
+        <span>© {new Date().getFullYear()} AVATAR · 06°S</span>
         <div>
           <span className="footer-kbd-hint" title={locale === 'id' ? 'Tekan tombol / untuk pintasan cepat' : 'Press / for quick jump'}>
             PRESS /
@@ -279,7 +282,8 @@ export function ContactForm({ locale }: LocaleProps) {
   const t = messages[locale].pages.contact
   const searchParams = useSearchParams()
   const queryTopic = searchParams.get('topic')
-  const resolvedInitialTopic = resolveContactTopic(queryTopic, t.topics, t.topics[6])
+  const fallbackTopic = t.topics[t.topics.length - 1]
+  const resolvedInitialTopic = resolveContactTopic(queryTopic, t.topics, fallbackTopic)
 
   const [name, setName] = useState('')
   const [fromEmail, setFromEmail] = useState('')
@@ -299,8 +303,8 @@ export function ContactForm({ locale }: LocaleProps) {
   const [statusNote, setStatusNote] = useState<string | null>(null)
 
   useEffect(() => {
-    setTopic(resolveContactTopic(queryTopic, t.topics, t.topics[6]))
-  }, [queryTopic, locale, t.topics])
+    setTopic(resolveContactTopic(queryTopic, t.topics, fallbackTopic))
+  }, [queryTopic, locale, t.topics, fallbackTopic])
 
   const email = process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'hello@avatar.net.id'
 
@@ -482,11 +486,20 @@ export function ContactForm({ locale }: LocaleProps) {
             value={category}
             onChange={(e) => setCategory(e.target.value as InquiryCategory)}
           >
-            {INQUIRY_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {INQUIRY_CATEGORY_LABELS[cat]}
-              </option>
-            ))}
+            {INQUIRY_CATEGORIES.map((cat) => {
+              const idLabels: Record<InquiryCategory, string> = {
+                contact: 'Kontak Umum',
+                project_proposal: 'Proposal Proyek',
+                collaboration: 'Kolaborasi',
+                partnership: 'Kemitraan',
+                general: 'Umum / Lainnya',
+              }
+              return (
+                <option key={cat} value={cat}>
+                  {locale === 'id' ? idLabels[cat] : INQUIRY_CATEGORY_LABELS[cat]}
+                </option>
+              )
+            })}
           </select>
         </label>
       </div>
@@ -552,12 +565,17 @@ export function ContactForm({ locale }: LocaleProps) {
 
       <div className="contact-form-actions">
         <button className="button button-dark" type="submit" disabled={submitting}>
-          {submitting
-            ? locale === 'id'
-              ? 'Mengirim...'
-              : 'Submitting...'
-            : t.submit}
-          <ArrowUpRight size={17} />
+          {submitting ? (
+            <>
+              <AvatarSplitSpinner size={15} label={locale === 'id' ? 'Mengirim' : 'Sending'} />
+              {locale === 'id' ? 'Lagi dikirim...' : 'Sending...'}
+            </>
+          ) : (
+            <>
+              {t.submit}
+              <ArrowUpRight size={17} />
+            </>
+          )}
         </button>
         <button className="button button-outline" type="button" onClick={handleMailtoFallback}>
           <Mail size={15} />

@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowUpRight } from 'lucide-react'
+import { KineticPrincipleRibbon, LivingHeroHeadline } from '@/components/brand/avatar-motion'
 import { RadarSchematic, SplitAMonolith, WorkshopPlate } from '@/components/brand/split-a-graphics'
 import { locales, localizedPath, messages, type Locale } from '@/lib/i18n'
 
@@ -9,10 +10,10 @@ export function generateStaticParams() { return locales.map((locale) => ({ local
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale: rawLocale } = await params
   const locale = rawLocale === 'id' ? 'id' : 'en'
-  const title = locale === 'id' ? 'AVATAR — Lokakarya Sistem Independen' : 'AVATAR — Independent Systems Workshop'
+  const title = locale === 'id' ? 'AVATAR — Agak Nakal, Kerja Kelar' : 'AVATAR — A Little Rogue, Built To Deliver'
   const description = locale === 'id'
-    ? 'Kami membangun jaringan, server, perangkat lunak, otomasi, dan hal-hal unik di antaranya.'
-    : 'We build the stuff that makes the stuff work. Networks, servers, software, automation—and the weird bits in between.'
+    ? 'Warung oprek independen dari 06°S. Jaringan, server sendiri, app, otomasi, dan kasus nyeleneh lainnya — santai di gaya, bersih di niat.'
+    : 'Independent workshop from 06°S. Networks, private servers, custom software, automation, and odd jobs — cheeky in style, clean hands in the work.'
   return {
     title: { default: title, template: '%s | AVATAR' }, description,
     alternates: { canonical: `/${locale}`, languages: { en: '/en', id: '/id', 'x-default': '/en' } },
@@ -36,11 +37,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           <span>{messages[locale].open}</span>
         </div>
         <div className="hero-main">
-          <h1>
-            {t.headline[0]}<br />
-            {t.headline[1]}<br />
-            <span className="hero-last">{t.headline[2]}</span>
-          </h1>
+          <LivingHeroHeadline lines={t.headline} />
           <SplitAMonolith locale={locale} />
         </div>
         <div className="hero-bottom">
@@ -56,13 +53,10 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
         </div>
       </section>
 
-      <div className="principle-band" aria-label={t.tickerAria}>
-        <span>{t.ticker}</span>
-        <i className="split-slash" aria-hidden="true" />
-        <span>{t.ticker2}</span>
-        <i className="split-slash" aria-hidden="true" />
-        <span>{t.ticker3}</span>
-      </div>
+      <KineticPrincipleRibbon
+        items={[t.ticker, t.ticker2, t.ticker3, t.ticker4, t.ticker5]}
+        ariaLabel={t.tickerAria}
+      />
 
       <section className="manifesto section-pad">
         <div className="section-kicker">
@@ -83,8 +77,8 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
         </div>
         <div className="manifesto-mark">
-          <span>{locale === 'id' ? 'AVATAR // BENGKEL SISTEM INDEPENDEN' : 'AVATAR // INDEPENDENT SYSTEMS WORKSHOP'}</span>
-          <span>{locale === 'id' ? 'AGAK BANDEL. TETAP BERADAB.' : 'SLIGHTLY ROGUE. PROPERLY RAISED.'}</span>
+          <span>{locale === 'id' ? 'AVATAR · WARUNG OPREK 06°S' : 'AVATAR · INDEPENDENT WORKSHOP 06°S'}</span>
+          <span>{locale === 'id' ? 'NAKAL DI GAYA · ADEM DI HATI' : 'ROGUE IN STYLE · CALM AT HEART'}</span>
         </div>
       </section>
 
@@ -118,7 +112,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       <section className="product-section section-pad">
         <div className="section-kicker">
           <span>{t.productKicker}</span>
-          <span>PRODUCT FILE 001</span>
+          <span>FILE 001</span>
         </div>
         <div className="product-layout">
           <div className="product-copy">
@@ -136,8 +130,61 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
           <RadarSchematic locale={locale} />
         </div>
+        <div className="home-companions-grid">
+          <div className="home-eisp-companion">
+            <div className="home-eisp-companion-copy">
+              <span className="mono-label is-merah">
+                {locale === 'id' ? 'FILE 002 · MANDIRI · BUTUH RADAR' : 'FILE 002 · STANDALONE · REQUIRES RADAR'}
+              </span>
+              <h3>
+                {locale === 'id'
+                  ? 'E-ISP — Billing ISP Portabel di atas RADAR.'
+                  : 'E-ISP — Portable ISP Billing riding on RADAR.'}
+              </h3>
+              <p>
+                {locale === 'id'
+                  ? 'Baca akun PPPoE & Hotspot MikroTik via RADAR, terbitkan QRIS lunas auto-buka isolir, dan eksekusi kapan saja.'
+                  : 'Pull MikroTik PPPoE & Hotspot clients via RADAR, issue QRIS bills with auto-restore, and execute anytime.'}
+              </p>
+            </div>
+            <div className="home-eisp-companion-actions">
+              <Link className="button button-dark" href={localizedPath(locale, 'products/e-isp')}>
+                {locale === 'id' ? 'Bongkar E-ISP' : 'Explore E-ISP'}<ArrowUpRight size={16} />
+              </Link>
+              <Link className="text-link" href={localizedPath(locale, 'products/e-isp#workbench')}>
+                {locale === 'id' ? 'Simulator QRIS' : 'QRIS Simulator'}<ArrowUpRight size={15} />
+              </Link>
+            </div>
+          </div>
+
+          <div className="home-eisp-companion">
+            <div className="home-eisp-companion-copy">
+              <span className="mono-label is-merah">
+                {locale === 'id' ? 'FILE 003 · GERBANG AI PUBLIK GRATIS' : 'FILE 003 · FREE PUBLIC AI GATEWAY'}
+              </span>
+              <h3>
+                {locale === 'id'
+                  ? 'CALO — AI Router Publik 5 Alias Tongkrongan.'
+                  : 'CALO — Public AI Router with 5 Street Aliases.'}
+              </h3>
+              <p>
+                {locale === 'id'
+                  ? 'Panggil calo-kilat, dukun-kode, sampai penipu-halu lewat API OpenAI-compatible dengan kunci tamu 6 RPM & auto-failover.'
+                  : 'Call calo-kilat, dukun-kode, or penipu-halu via an OpenAI-compatible Go gateway with free 6 RPM keys and auto-failover.'}
+              </p>
+            </div>
+            <div className="home-eisp-companion-actions">
+              <Link className="button button-dark" href={localizedPath(locale, 'products/calo')}>
+                {locale === 'id' ? 'Bongkar CALO' : 'Explore CALO'}<ArrowUpRight size={16} />
+              </Link>
+              <Link className="text-link" href={localizedPath(locale, 'products/calo#playground')}>
+                {locale === 'id' ? 'Coba Playground' : 'Live Playground'}<ArrowUpRight size={15} />
+              </Link>
+            </div>
+          </div>
+        </div>
         <div className="product-bottom">
-          <span>{locale === 'id' ? 'MIKROTIK-FIRST / OFFLINE-FIRST / DATA LO TETAP MILIK LO' : 'MIKROTIK-FIRST / OFFLINE-FIRST / YOUR DATA STAYS YOURS'}</span>
+          <span>{locale === 'id' ? 'JALAN DI TEMPAT LO · NGGAK KEPO PRIVASI · BUATAN SINI' : 'RUNS ON YOUR GEAR · ZERO SNOOPING · MADE AT 06°S'}</span>
           <Link href={localizedPath(locale, 'products')}>{t.see}<ArrowUpRight size={15} /></Link>
         </div>
       </section>
@@ -145,11 +192,11 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       <section className="workshop-section section-pad">
         <div className="section-kicker">
           <span>{t.workshopKicker}</span>
-          <span>{locale === 'id' ? 'STATUS MEJA: KOPI PANAS, TERMINAL DINGIN' : 'BENCH STATUS: HOT COFFEE, COLD TERMINAL'}</span>
+          <span>{locale === 'id' ? 'STATUS: KOPI PANAS, IDE LIAR' : 'STATUS: HOT COFFEE, WILD IDEAS'}</span>
         </div>
         <div className="workshop-grid">
           <div className="workshop-copy">
-            <p className="mono-label">{locale === 'id' ? 'CATATAN DARI MEJA OPREK' : 'NOTES FROM THE BENCH'}</p>
+            <p className="mono-label">{locale === 'id' ? 'CORETAN DARI MEJA OPREK' : 'NOTES FROM THE BENCH'}</p>
             <h2>
               {t.workshopTitle[0]}<br />
               {t.workshopTitle[1]}<br />

@@ -4,6 +4,7 @@ import { Barlow_Condensed, IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google
 import { cookies, headers } from 'next/headers'
 import './globals.css'
 
+import { AvatarStageMotion } from '@/components/brand/avatar-motion'
 import { SiteFooter, SiteHeader } from '@/components/site-shell'
 
 const barlowCondensed = Barlow_Condensed({
@@ -32,24 +33,24 @@ const siteOrigin = process.env.APP_URL?.trim() || 'https://avatar.net.id'
 export const metadata: Metadata = {
   metadataBase: new URL(siteOrigin),
   title: {
-    default: 'AVATAR — Independent Systems Workshop',
+    default: 'AVATAR — Agak Nakal, Kerja Kelar · 06°S',
     template: '%s | AVATAR',
   },
   description:
-    'Cheeky on the outside, clean hands in the code. Networks, servers, software, automation, and RADAR — built from UTC+7 // 06°S.',
+    'Warung oprek independen dari 06°S: jaringan, server rumah sendiri, app, otomasi, dan RADAR. Agak nakal di gaya, bersih di niat & tangan.',
   openGraph: {
-    title: 'AVATAR — Independent Systems Workshop',
+    title: 'AVATAR — Agak Nakal, Kerja Kelar · 06°S',
     description:
-      'Slightly rogue, properly raised. Networks, servers, software, automation, and RADAR network analytics.',
+      'A little rogue in style, clean hands in the work. Independent workshop building networks, servers, custom software, automation, and RADAR.',
     url: siteOrigin,
     siteName: 'AVATAR',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'AVATAR — Independent Systems Workshop',
+    title: 'AVATAR — Agak Nakal, Kerja Kelar · 06°S',
     description:
-      'Cheeky on the outside, clean hands in the code. Networks, servers, software, automation & RADAR.',
+      'Agak nakal di gaya, bersih di niat & tangan. Warung oprek independen dari 06°S.',
   },
   icons: { icon: '/brand/favicon.svg', apple: '/brand/avatar-icon.svg' },
 }
@@ -58,7 +59,7 @@ export async function generateViewport(): Promise<Viewport> {
   const cookieStore = await cookies()
   return {
     colorScheme: 'light dark',
-    themeColor: cookieStore.get('avatar_theme')?.value === 'dark' ? '#161815' : '#eae7dd',
+    themeColor: cookieStore.get('avatar_theme')?.value === 'dark' ? '#0f1012' : '#faf9f7',
   }
 }
 
@@ -100,14 +101,14 @@ export default async function RootLayout({
   const fontClasses = `${barlowCondensed.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`
 
   return (
-    <html lang={locale} data-theme={theme} className={fontClasses}>
+    <html lang={locale} data-theme={theme} data-scroll-behavior="smooth" className={fontClasses}>
       <body className="antialiased">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
         />
         <SiteHeader />
-        {children}
+        <AvatarStageMotion>{children}</AvatarStageMotion>
         <SiteFooter />
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>

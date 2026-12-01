@@ -31,36 +31,50 @@ export function resolveContactTopic(
   const exact = validTopics.find((t) => t.toLowerCase() === normalized)
   if (exact) return exact
 
-  // Cross-locale aliases for deep links like ?topic=products or ?topic=connect
-  const aliasMap: Record<string, number> = {
-    product: 0,
-    products: 0,
-    produk: 0,
-    radar: 0,
-    network: 1,
-    networking: 1,
-    connect: 1,
-    jaringan: 1,
-    host: 2,
-    hosting: 2,
-    server: 2,
-    servers: 2,
-    build: 3,
-    software: 3,
-    'software development': 3,
-    'pengembangan perangkat lunak': 3,
-    automation: 4,
-    otomasi: 4,
-    run: 5,
-    maintenance: 5,
-    pemeliharaan: 5,
-    other: 6,
-    lainnya: 6,
+  // Cross-locale semantic aliases for deep links like ?topic=products, ?topic=e-isp or ?topic=connect
+  const keywordMap: Record<string, readonly string[]> = {
+    product: ['product', 'produk'],
+    products: ['product', 'produk'],
+    produk: ['product', 'produk'],
+    radar: ['product', 'produk'],
+    'e-isp': ['e-isp'],
+    eisp: ['e-isp'],
+    'radar x e-isp': ['e-isp'],
+    'radar × e-isp': ['e-isp'],
+    bundle: ['e-isp'],
+    billing: ['e-isp'],
+    calo: ['calo'],
+    'ai-router': ['calo'],
+    gateway: ['calo'],
+    joki: ['calo'],
+    'penipu-halu': ['calo'],
+    network: ['network', 'jaringan'],
+    networking: ['network', 'jaringan'],
+    connect: ['network', 'jaringan'],
+    jaringan: ['network', 'jaringan'],
+    host: ['hosting'],
+    hosting: ['hosting'],
+    server: ['hosting'],
+    servers: ['hosting'],
+    build: ['software', 'perangkat lunak'],
+    software: ['software', 'perangkat lunak'],
+    'software development': ['software', 'perangkat lunak'],
+    'pengembangan perangkat lunak': ['software', 'perangkat lunak'],
+    automation: ['automation', 'otomasi'],
+    otomasi: ['automation', 'otomasi'],
+    run: ['maintenance', 'pemeliharaan'],
+    maintenance: ['maintenance', 'pemeliharaan'],
+    pemeliharaan: ['maintenance', 'pemeliharaan'],
+    other: ['other', 'lainnya'],
+    lainnya: ['other', 'lainnya'],
   }
 
-  const idx = aliasMap[normalized]
-  if (idx !== undefined && validTopics[idx]) {
-    return validTopics[idx]
+  const needles = keywordMap[normalized]
+  if (needles) {
+    const matched = validTopics.find((topic) =>
+      needles.some((needle) => topic.toLowerCase().includes(needle)),
+    )
+    if (matched) return matched
   }
   return fallback
 }

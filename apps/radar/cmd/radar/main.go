@@ -349,7 +349,7 @@ func runReport(args []string) error {
 }
 
 func printUsage() {
-	fmt.Println(`RADAR — MikroTik-First Network Activity & Usage Analytics (Go)
+	fmt.Println(`RADAR — MikroTik-First Network Analytics Engine (Go)
 
 Usage:
   radar serve          [--addr 127.0.0.1:8787] [--data ./data/radar-state.json] [--seed=true]

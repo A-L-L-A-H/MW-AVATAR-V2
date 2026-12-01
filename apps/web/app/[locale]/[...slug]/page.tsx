@@ -5,12 +5,15 @@ import { Suspense } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { ContactForm } from '@/components/site-shell'
 import { RadarWorkbench } from '@/components/radar-workbench'
-import { RadarSchematic } from '@/components/brand/split-a-graphics'
+import { EispWorkbench } from '@/components/eisp-workbench'
+import { CaloPlayground } from '@/components/calo-playground'
+import { CaloSchematic, EispSchematic, RadarSchematic } from '@/components/brand/split-a-graphics'
+import { KineticPrincipleRibbon } from '@/components/brand/avatar-motion'
 import { localizedPath, messages, type Locale } from '@/lib/i18n'
 
-const routes = ['products','products/radar','services','services/connect','services/host','services/build','services/run','workshop','about','contact','brand-studies']
+const routes = ['products','products/radar','products/e-isp','products/calo','services','services/connect','services/host','services/build','services/run','workshop','about','contact','brand-studies']
 const pageTitles: Record<string, Record<Locale, string>> = {
-  products:{en:'Products — AVATAR',id:'Produk — AVATAR'}, 'products/radar':{en:'RADAR — Network Analytics — AVATAR',id:'RADAR — Analitik Jaringan — AVATAR'}, services:{en:'Services — AVATAR',id:'Layanan — AVATAR'}, 'services/connect':{en:'CONNECT — AVATAR',id:'CONNECT — AVATAR'}, 'services/host':{en:'HOST — AVATAR',id:'HOST — AVATAR'}, 'services/build':{en:'BUILD — AVATAR',id:'BUILD — AVATAR'}, 'services/run':{en:'RUN — AVATAR',id:'RUN — AVATAR'}, workshop:{en:'Workshop — AVATAR',id:'Lokakarya — AVATAR'}, about:{en:'About — AVATAR',id:'Tentang — AVATAR'}, contact:{en:'Contact — AVATAR',id:'Kontak — AVATAR'}, 'brand-studies':{en:'Brand Studies — AVATAR',id:'Studi Identitas — AVATAR'},
+  products:{en:'Products — AVATAR',id:'Produk — AVATAR'}, 'products/radar':{en:'RADAR — Network Analytics — AVATAR',id:'RADAR — Analitik Jaringan — AVATAR'}, 'products/e-isp':{en:'E-ISP — Portable ISP Billing (Powered by RADAR) — AVATAR',id:'E-ISP — Billing ISP Portabel (Butuh RADAR) — AVATAR'}, 'products/calo':{en:'CALO — Public AI Gateway & Absurd Model Router — AVATAR',id:'CALO — Gerbang AI Publik & Router Model Absurd — AVATAR'}, services:{en:'Services — AVATAR',id:'Layanan — AVATAR'}, 'services/connect':{en:'CONNECT — AVATAR',id:'CONNECT — AVATAR'}, 'services/host':{en:'HOST — AVATAR',id:'HOST — AVATAR'}, 'services/build':{en:'BUILD — AVATAR',id:'BUILD — AVATAR'}, 'services/run':{en:'RUN — AVATAR',id:'RUN — AVATAR'}, workshop:{en:'Workshop — AVATAR',id:'Lokakarya — AVATAR'}, about:{en:'About — AVATAR',id:'Tentang — AVATAR'}, contact:{en:'Contact — AVATAR',id:'Kontak — AVATAR'}, 'brand-studies':{en:'Brand Studies — AVATAR',id:'Studi Identitas — AVATAR'},
 }
 export function generateStaticParams(){ return ['en','id'].flatMap(locale => routes.map(path => ({locale,slug:path.split('/')}))) }
 export async function generateMetadata({params}:{params:Promise<{locale:string;slug:string[]}>}):Promise<Metadata>{
@@ -41,6 +44,8 @@ export default async function ContentPage({params}:{params:Promise<{locale:strin
   if(path.startsWith('services/'))return <ServicePage locale={locale} serviceKey={slug[1] as keyof typeof t.servicesData}/>
   if(path==='products')return <ProductsPage locale={locale}/>
   if(path==='products/radar')return <RadarPage locale={locale}/>
+  if(path==='products/e-isp')return <EispPage locale={locale}/>
+  if(path==='products/calo')return <CaloPage locale={locale}/>
   if(path==='workshop')return <WorkshopPage locale={locale}/>
   return <AboutPage locale={locale}/>
 }
@@ -72,7 +77,9 @@ function ProductsPage({locale}:{locale:Locale}){
       <PageIntro locale={locale} index="01" label={t.label} title={t.title} description={t.desc} />
       <section className="catalog-feature section-pad">
         <div className="catalog-copy">
-          <span className="mono-label">PRODUCT 001 / AVAILABLE</span>
+          <span className="mono-label">
+            {locale === 'id' ? 'PRODUK 001 · TERSEDIA' : 'PRODUCT 001 · AVAILABLE'}
+          </span>
           <h2>RADAR<span className="orange-dot">.</span></h2>
           <p className="catalog-category">{t.category}</p>
           <p>{t.para}</p>
@@ -82,6 +89,56 @@ function ProductsPage({locale}:{locale:Locale}){
         </div>
         <RadarSchematic locale={locale} large />
       </section>
+
+      <section className="catalog-feature catalog-feature-alt section-pad">
+        <div className="catalog-copy">
+          <span className="mono-label is-merah">{t.eispKicker}</span>
+          <h2>E-ISP<span className="orange-dot">.</span></h2>
+          <p className="catalog-category">{t.eispCategory}</p>
+          <p>{t.eispPara}</p>
+          <div className="catalog-actions">
+            <Link className="button button-dark" href={localizedPath(locale, 'products/e-isp')}>
+              {t.eispAction}<ArrowUpRight size={17} />
+            </Link>
+            <Link className="text-link" href={localizedPath(locale, 'products/e-isp#workbench')}>
+              {locale === 'id' ? 'Coba simulator QRIS' : 'Try QRIS simulator'}<ArrowUpRight size={15} />
+            </Link>
+          </div>
+        </div>
+        <EispSchematic locale={locale} large />
+      </section>
+
+      <section className="catalog-bundle-strip">
+        <div className="catalog-bundle-copy">
+          <span className="mono-label">{t.bundleKicker}</span>
+          <h3>{t.bundleTitle}</h3>
+          <p>{t.bundleCopy}</p>
+        </div>
+        <div className="catalog-bundle-actions">
+          <Link className="button button-light" href={localizedPath(locale, 'contact?topic=e-isp')}>
+            {t.bundleAction}<ArrowUpRight size={17} />
+          </Link>
+        </div>
+      </section>
+
+      <section className="catalog-feature section-pad">
+        <div className="catalog-copy">
+          <span className="mono-label is-merah">{t.caloKicker}</span>
+          <h2>CALO<span className="orange-dot">.</span></h2>
+          <p className="catalog-category">{t.caloCategory}</p>
+          <p>{t.caloPara}</p>
+          <div className="catalog-actions">
+            <Link className="button button-dark" href={localizedPath(locale, 'products/calo')}>
+              {t.caloAction}<ArrowUpRight size={17} />
+            </Link>
+            <Link className="text-link" href={localizedPath(locale, 'products/calo#playground')}>
+              {locale === 'id' ? 'Coba live playground' : 'Try live playground'}<ArrowUpRight size={15} />
+            </Link>
+          </div>
+        </div>
+        <CaloSchematic locale={locale} large />
+      </section>
+
       <section className="catalog-note">
         <span>{t.slot}</span>
         <p>{t.slotCopy}</p>
@@ -120,11 +177,135 @@ function RadarPage({locale}:{locale:Locale}){
         </div>
       </section>
       <RadarWorkbench locale={locale} />
+      <section className="catalog-bundle-strip">
+        <div className="catalog-bundle-copy">
+          <span className="mono-label">
+            {locale === 'id' ? 'BUTUH BILLING ISP DI ATAS RADAR?' : 'NEED PORTABLE ISP BILLING ON TOP OF RADAR?'}
+          </span>
+          <h3>{locale === 'id' ? 'LANJUT KE E-ISP (FILE 002)' : 'PAIR IT WITH E-ISP (FILE 002)'}</h3>
+          <p>
+            {locale === 'id'
+              ? 'Ubah data router yang dibaca RADAR langsung jadi tagihan bulanan, kasir QRIS, struk WA sopan, dan tombol isolir/auto-buka kapan saja.'
+              : 'Turn RADAR’s live MikroTik discovery straight into monthly invoices, EMVCo QRIS checkout, polite receipts, and execute-anytime line control.'}
+          </p>
+        </div>
+        <div className="catalog-bundle-actions">
+          <Link className="button button-light" href={localizedPath(locale, 'products/e-isp')}>
+            {locale === 'id' ? 'Bongkar E-ISP' : 'Open up E-ISP'}<ArrowUpRight size={17} />
+          </Link>
+        </div>
+      </section>
       <section className="radar-cta">
         <span>AVATAR / PRODUCT FILE 001</span>
         <h2>{t.closing}</h2>
         <p>{t.closingCopy}</p>
         <Link className="button button-dark" href={localizedPath(locale, `contact?topic=${encodeURIComponent(locale === 'id' ? 'Produk' : 'Products')}`)}>
+          {t.CTA}<ArrowUpRight size={17} />
+        </Link>
+      </section>
+    </main>
+  )
+}
+
+function EispPage({locale}:{locale:Locale}){
+  const t = messages[locale].pages.eisp
+  return (
+    <main className="radar-page eisp-page">
+      <PageIntro locale={locale} index="02" label={t.label} title={t.title} description={t.desc} dark />
+      <KineticPrincipleRibbon
+        items={t.ribbon}
+        ariaLabel={locale === 'id' ? 'Prinsip kerja E-ISP portabel di atas RADAR' : 'Portable E-ISP principles powered by RADAR'}
+      />
+      <section className="radar-overview section-pad">
+        <div>
+          <span className="mono-label">{t.eyebrow}</span>
+          <h2>{t.headline}</h2>
+          {t.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+          <div className="eisp-requires-box">
+            <span className="mono-label">{t.requiresTitle}</span>
+            <p>{t.requiresCopy}</p>
+            <Link className="text-link eisp-radar-link" href={localizedPath(locale, 'products/radar')}>
+              {locale === 'id' ? 'Lihat mesin pembaca RADAR (FILE 001)' : 'Inspect RADAR reader engine (FILE 001)'}
+              <ArrowUpRight size={15} />
+            </Link>
+          </div>
+        </div>
+        <EispSchematic locale={locale} large />
+      </section>
+      <section className="radar-capabilities section-pad">
+        <div className="section-kicker">
+          <span>{locale === 'id' ? 'KEMAMPUAN / KASIR & EKSEKUTOR PORTABEL' : 'CAPABILITIES / PORTABLE BILLING & EXECUTION'}</span>
+          <span>{locale === 'id' ? 'TANPA VPS MAHAL. BISA JALAN KAPAN SAJA.' : 'NO HEAVY VPS. RUN ANYTIME.'}</span>
+        </div>
+        <div className="capability-grid">
+          {t.capabilities.map((item, i) => (
+            <div key={item}><span>0{i + 1}</span><p>{item}</p></div>
+          ))}
+        </div>
+        <div className="deployment-strip">
+          <span>{locale === 'id' ? 'MODUS PORTABEL' : 'PORTABLE MODES'}</span>
+          <b>LAPTOP / MINI PC</b><b>STB ARMBIAN</b><b>JSON LEDGER</b><b>REQUIRES RADAR GO</b>
+        </div>
+      </section>
+      <EispWorkbench locale={locale} />
+      <section className="radar-cta">
+        <span>AVATAR / PRODUCT FILE 002 · POWERED BY RADAR</span>
+        <h2>{t.closing}</h2>
+        <p>{t.closingCopy}</p>
+        <Link className="button button-dark" href={localizedPath(locale, 'contact?topic=e-isp')}>
+          {t.CTA}<ArrowUpRight size={17} />
+        </Link>
+      </section>
+    </main>
+  )
+}
+
+function CaloPage({locale}:{locale:Locale}){
+  const t = messages[locale].pages.calo
+  return (
+    <main className="radar-page calo-page">
+      <PageIntro locale={locale} index="03" label={t.label} title={t.title} description={t.desc} dark />
+      <KineticPrincipleRibbon
+        items={t.ribbon}
+        ariaLabel={locale === 'id' ? 'Prinsip kerja gerbang AI publik AVATAR CALO' : 'AVATAR CALO public AI gateway principles'}
+      />
+      <section className="radar-overview section-pad">
+        <div>
+          <span className="mono-label">{t.eyebrow}</span>
+          <h2>{t.headline}</h2>
+          {t.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+          <div className="eisp-requires-box">
+            <span className="mono-label">{t.ethicsTitle}</span>
+            <p>{t.ethicsCopy}</p>
+            <a className="text-link eisp-radar-link" href="#playground">
+              {locale === 'id' ? 'Langsung uji 5 alias di playground bawah' : 'Jump straight to the 5-alias live playground'}
+              <ArrowUpRight size={15} />
+            </a>
+          </div>
+        </div>
+        <CaloSchematic locale={locale} large />
+      </section>
+      <section className="radar-capabilities section-pad">
+        <div className="section-kicker">
+          <span>{locale === 'id' ? 'KEMAMPUAN / ROUTER AI PUBLIK TANPA DRAMA' : 'CAPABILITIES / ZERO-DRAMA PUBLIC AI ROUTER'}</span>
+          <span>{locale === 'id' ? '6 RPM · 30 REQ/HARI · AUTO-FAILOVER' : '6 RPM · 30 REQ/DAY · AUTO-FAILOVER'}</span>
+        </div>
+        <div className="capability-grid">
+          {t.capabilities.map((item, i) => (
+            <div key={item}><span>0{i + 1}</span><p>{item}</p></div>
+          ))}
+        </div>
+        <div className="deployment-strip">
+          <span>{locale === 'id' ? 'PAKET DEPLOY' : 'DEPLOYMENT'}</span>
+          <b>OPENAI SDK DROP-IN</b><b>APPS/CALO GO BINARY</b><b>FREE GUEST KEYS</b><b>SERVER-SIDE SECRETS</b>
+        </div>
+      </section>
+      <CaloPlayground locale={locale} />
+      <section className="radar-cta">
+        <span>AVATAR / PRODUCT FILE 003 · PUBLIC AI GATEWAY</span>
+        <h2>{t.closing}</h2>
+        <p>{t.closingCopy}</p>
+        <Link className="button button-dark" href={localizedPath(locale, 'contact?topic=calo')}>
           {t.CTA}<ArrowUpRight size={17} />
         </Link>
       </section>
@@ -255,7 +436,7 @@ function ContactPage({locale}:{locale:Locale}){
       <section className="contact-layout section-pad">
         <div className="contact-aside">
           <span className="mono-label">{t.kicker}</span>
-          <h2>{t.headline[0]}<br />{t.headline[1]}</h2>
+          <h2>{t.headline[0]}{' '}<br />{t.headline[1]}</h2>
           <p>{t.intro}</p>
           <div className="contact-address">
             <span>{t.direct}</span>

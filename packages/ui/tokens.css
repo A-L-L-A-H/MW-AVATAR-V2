@@ -1,23 +1,36 @@
 /* ==========================================================================
    AVATAR Shared Design Tokens (@avatar/ui)
+   Merah Putih (Indonesian Flag Red & Crisp White) Editorial Systems Palette
    Framework-agnostic CSS Custom Properties shared across apps/web and apps/radar
    ========================================================================== */
 
 :root {
-  --ink: #171816;
-  --paper: #eae7dd;
-  --acid: #d7f04b;
-  --orange: #e04a26;
-  --dust: #66655e;
-  --muted: #4b4b45;
-  --line: rgba(23, 24, 22, 0.2);
-  --surface: #dad6ca;
-  --surface-strong: #20221e;
+  /* Core Sang Saka Merah Putih identity */
+  --merah: #ce1126;
+  --merah-deep: #9e0b1c;
+  --merah-on-dark: #ff4d5e;
+  --putih: #ffffff;
+  --perak: #e6e2d8;
+  --perak-deep: #d5d0c6;
+
+  --ink: #111214;
+  --paper: #faf9f7;
+  --surface: #f2f0ec;
+  --surface-strong: #111214;
+
+  /* Back-compatible accent aliases unified to Merah Bendera */
+  --acid: #ce1126;
+  --orange: #ce1126;
+  --accent-fg: #ffffff;
+
+  --dust: #66686e;
+  --muted: #4a4c52;
+  --line: rgba(17, 18, 20, 0.16);
 
   /* Operational semantic accents (paired with explicit text labels — never hue-only) */
-  --status-ok: #1b6e3c;
-  --status-warn: #a15c00;
-  --status-alert: #c5301f;
+  --status-ok: #166534;
+  --status-warn: #9a5800;
+  --status-alert: #ce1126;
 
   /* Signature Split-A route geometry */
   --split-angle: -22deg;
@@ -32,19 +45,29 @@
 }
 
 :root[data-theme='dark'] {
-  --ink: #f0ede4;
-  --paper: #161815;
-  --acid: #d7f04b;
-  --orange: #f46848;
-  --dust: #a7a49a;
-  --muted: #c2bfb4;
-  --line: rgba(240, 237, 228, 0.18);
-  --surface: #21231f;
-  --surface-strong: #1b1d19;
+  --merah: #e51932;
+  --merah-deep: #b80d22;
+  --merah-on-dark: #ff5a6a;
+  --putih: #ffffff;
+  --perak: #ece8df;
+  --perak-deep: #dad5ca;
 
-  --status-ok: #5cd68d;
-  --status-warn: #f0b44c;
-  --status-alert: #f46848;
+  --ink: #f7f6f4;
+  --paper: #0f1012;
+  --surface: #18191d;
+  --surface-strong: #141518;
+
+  --acid: #e51932;
+  --orange: #ff5a6a;
+  --accent-fg: #ffffff;
+
+  --dust: #9ea0a6;
+  --muted: #c6c8ce;
+  --line: rgba(247, 246, 244, 0.16);
+
+  --status-ok: #4ade80;
+  --status-warn: #f5b942;
+  --status-alert: #ff5a6a;
 
   color-scheme: dark;
 }

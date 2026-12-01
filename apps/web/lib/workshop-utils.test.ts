@@ -10,10 +10,14 @@ import {
 import { parseMikrotikLines } from './radar-engine'
 
 test('resolveContactTopic maps exact and cross-locale query params safely', () => {
-  const enTopics = ['Products', 'Networking', 'Hosting', 'Software development', 'Automation', 'Maintenance', 'Other']
-  const idTopics = ['Produk', 'Jaringan', 'Hosting', 'Pengembangan perangkat lunak', 'Otomasi', 'Pemeliharaan', 'Lainnya']
+  const enTopics = ['Products', 'RADAR × E-ISP', 'CALO AI Router', 'Networking', 'Hosting', 'Software development', 'Automation', 'Maintenance', 'Other']
+  const idTopics = ['Produk', 'RADAR × E-ISP', 'CALO AI Router', 'Jaringan', 'Hosting', 'Pengembangan perangkat lunak', 'Otomasi', 'Pemeliharaan', 'Lainnya']
 
   assert.equal(resolveContactTopic('Products', enTopics, 'Other'), 'Products')
+  assert.equal(resolveContactTopic('e-isp', idTopics, 'Lainnya'), 'RADAR × E-ISP')
+  assert.equal(resolveContactTopic('billing', enTopics, 'Other'), 'RADAR × E-ISP')
+  assert.equal(resolveContactTopic('calo', idTopics, 'Lainnya'), 'CALO AI Router')
+  assert.equal(resolveContactTopic('joki', enTopics, 'Other'), 'CALO AI Router')
   assert.equal(resolveContactTopic('radar', idTopics, 'Lainnya'), 'Produk')
   assert.equal(resolveContactTopic('connect', idTopics, 'Lainnya'), 'Jaringan')
   assert.equal(resolveContactTopic('unknown-value', enTopics, 'Other'), 'Other')

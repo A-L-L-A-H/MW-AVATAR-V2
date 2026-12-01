@@ -233,3 +233,19 @@ test('mapFirestoreDocToInquiry and mapFirestoreDocToInquiryNote deserialize Fire
   assert.equal(note.content, 'Verified router model RB5009')
   assert.equal(note.createdAt, '2026-12-01T10:15:00.000Z')
 })
+
+test('FirebaseInquiryRepository enforces InquiryRepository contract and rejects invalid document IDs before touching Firestore', async () => {
+  const { FirebaseInquiryRepository } = await import('../adapters/firebase/index')
+  let dbAccessed = false
+  const repo: InquiryRepository = new FirebaseInquiryRepository(() => {
+    dbAccessed = true
+    throw new Error('Firestore should not be accessed for invalid IDs')
+  })
+
+  assert.equal(await repo.getById('../escape'), null)
+  assert.deepEqual(await repo.listInquiryNotes('bad/id'), [])
+  await assert.rejects(() => repo.update('bad/id', { status: 'archived' }), /Invalid inquiry id/)
+  await assert.rejects(() => repo.delete('bad/id'), /Invalid inquiry id/)
+  await assert.rejects(() => repo.deleteInquiryNote('bad/id', 'note_1'), /Invalid inquiry or note id/)
+  assert.equal(dbAccessed, false)
+})

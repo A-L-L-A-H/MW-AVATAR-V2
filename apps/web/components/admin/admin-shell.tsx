@@ -188,7 +188,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
       <main className="admin-gate section-pad">
         <div className="admin-gate-card">
           <AvatarSectionKicker
-            left="AVATAR · INTERNAL OPERATIONS"
+            left={locale === 'id' ? 'AVATAR · OPERASIONAL INTERNAL' : 'AVATAR · INTERNAL OPERATIONS'}
             right={`PROVIDER: ${provider.providerName.toUpperCase()}`}
           />
           <h1>
@@ -223,8 +223,8 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
             </Link>
           </div>
           <div className="admin-gate-foot">
-            <span>RBAC: OWNER / ADMIN ONLY</span>
-            <span>NO PUBLIC READ ACCESS</span>
+            <span>{locale === 'id' ? 'AKSES: OWNER / ADMIN SAJA' : 'RBAC: OWNER / ADMIN ONLY'}</span>
+            <span>{locale === 'id' ? 'TANPA AKSES BACA PUBLIK' : 'NO PUBLIC READ ACCESS'}</span>
           </div>
         </div>
       </main>
