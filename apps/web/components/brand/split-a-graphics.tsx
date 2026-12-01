@@ -12,7 +12,7 @@ export function SplitAMonolith({ locale }: { locale: Locale }) {
     >
       <div className="split-monolith-head">
         <span>AV—01</span>
-        <span>{locale === 'id' ? 'GEOMETRI RUTE' : 'ROUTE GEOMETRY'}</span>
+        <span>UTC+7 // 06°S</span>
       </div>
       <div className="split-monolith-frame">
         <svg viewBox="0 0 220 220" fill="none" role="img" aria-hidden="true">
@@ -32,7 +32,7 @@ export function SplitAMonolith({ locale }: { locale: Locale }) {
         </svg>
       </div>
       <figcaption className="split-monolith-foot">
-        <span>{locale === 'id' ? 'SISTEM LAPANGAN' : 'FIELD-BUILT SYSTEMS'}</span>
+        <span>{locale === 'id' ? 'NIAT LURUS / KODE RAPI' : 'CLEAN INTENT / SHARP CODE'}</span>
         <span>22° SPLIT</span>
       </figcaption>
     </figure>
@@ -61,7 +61,7 @@ export function RadarSchematic({
     >
       <div className="schematic-bar">
         <span>RADAR / FILE 001</span>
-        <span>{locale === 'id' ? 'OBSERVASI METADATA LOKAL' : 'LOCAL METADATA VIEW'}</span>
+        <span>{locale === 'id' ? 'METADATA SAJA // TANPA NGINTIP' : 'METADATA ONLY // NO SNOOPING'}</span>
       </div>
 
       <div className="schematic-canvas">
@@ -136,7 +136,7 @@ export function RadarSchematic({
       </div>
 
       <figcaption className="schematic-foot">
-        <span>YOUR INTERNET IS NOT THAT INNOCENT.</span>
+        <span>{locale === 'id' ? 'INTERNET LO NGGAK SEPOLOS ITU.' : 'YOUR INTERNET IS NOT THAT INNOCENT.'}</span>
         <span>OFFLINE-FIRST</span>
       </figcaption>
     </figure>
@@ -162,20 +162,20 @@ export function WorkshopPlate({ locale }: { locale: Locale }) {
           <path d="M113 38 H144 L186 182 H154 L113 38 Z" fill="#171816" />
           <path d="M68 124 H160 V148 H57 L68 124 Z" fill="#EAE7DD" />
         </svg>
-        <span className="print-index">AV—BENCH</span>
+        <span className="print-index">STAY HUMBLE // 06°S</span>
       </div>
       <figcaption className="print-caption">
         {locale === 'id' ? (
           <>
-            UJI. PELAJARI. COBA LAGI.
+            BONGKAR. PAHAMI. RAKIT ULANG.
             <br />
-            DOKUMENTASIKAN BAGIAN YANG BERGUNA.
+            GAYA SANTAI, AMANAH TETAP DIPEGANG.
           </>
         ) : (
           <>
-            TEST. LEARN. TRY AGAIN.
+            BREAK IT. LEARN IT. BUILD IT RIGHT.
             <br />
-            DOCUMENT THE USEFUL BITS.
+            STAY CHEEKY. KEEP CLEAN HANDS.
           </>
         )}
       </figcaption>

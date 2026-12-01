@@ -83,15 +83,15 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
         </div>
         <div className="manifesto-mark">
-          <span>AVATAR / INDEPENDENT SYSTEMS WORKSHOP</span>
-          <span>BUILT FOR THE BITS BETWEEN</span>
+          <span>{locale === 'id' ? 'AVATAR // BENGKEL SISTEM INDEPENDEN' : 'AVATAR // INDEPENDENT SYSTEMS WORKSHOP'}</span>
+          <span>{locale === 'id' ? 'AGAK BANDEL. TETAP BERADAB.' : 'SLIGHTLY ROGUE. PROPERLY RAISED.'}</span>
         </div>
       </section>
 
       <section className="services-section section-pad">
         <div className="section-kicker">
           <span>{t.serviceKicker}</span>
-          <span>{locale === 'id' ? 'PERLU DIBANGUN? DIPERBAIKI? DIBUAT NORMAL?' : 'NEED IT BUILT? FIXED? LESS WEIRD?'}</span>
+          <span>{locale === 'id' ? 'MAU DIBIKIN? DIBENERIN? ATAU DIBIKIN WARAS?' : 'NEED IT BUILT? FIXED? MADE SANE?'}</span>
         </div>
         <div className="services-heading">
           <h2>{t.serviceTitle[0]}<br /><span>{t.serviceTitle[1]}</span></h2>
@@ -137,7 +137,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           <RadarSchematic locale={locale} />
         </div>
         <div className="product-bottom">
-          <span>MIKROTIK-FIRST / OFFLINE-FIRST / YOUR DATA STAYS YOURS</span>
+          <span>{locale === 'id' ? 'MIKROTIK-FIRST / OFFLINE-FIRST / DATA LO TETAP MILIK LO' : 'MIKROTIK-FIRST / OFFLINE-FIRST / YOUR DATA STAYS YOURS'}</span>
           <Link href={localizedPath(locale, 'products')}>{t.see}<ArrowUpRight size={15} /></Link>
         </div>
       </section>
@@ -145,11 +145,11 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       <section className="workshop-section section-pad">
         <div className="section-kicker">
           <span>{t.workshopKicker}</span>
-          <span>{locale === 'id' ? 'STATUS MEJA KERJA: BERANTAKAN' : 'WORKBENCH STATUS: MESSY'}</span>
+          <span>{locale === 'id' ? 'STATUS MEJA: KOPI PANAS, TERMINAL DINGIN' : 'BENCH STATUS: HOT COFFEE, COLD TERMINAL'}</span>
         </div>
         <div className="workshop-grid">
           <div className="workshop-copy">
-            <p className="mono-label">{locale === 'id' ? 'CATATAN DARI MEJA KERJA' : 'NOTES FROM THE BENCH'}</p>
+            <p className="mono-label">{locale === 'id' ? 'CATATAN DARI MEJA OPREK' : 'NOTES FROM THE BENCH'}</p>
             <h2>
               {t.workshopTitle[0]}<br />
               {t.workshopTitle[1]}<br />
@@ -167,7 +167,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       <section className="closing-cta">
         <div className="section-kicker">
           <span>{t.closingKicker}</span>
-          <span>{locale === 'id' ? 'BRIEF-NYA BOLEH UNIK' : 'THE BRIEF CAN BE WEIRD'}</span>
+          <span>{locale === 'id' ? 'BRIEF-NYA BOLEH NYELENEH' : 'THE BRIEF CAN BE WEIRD'}</span>
         </div>
         <h2>{t.closingTitle[0]}<br />{t.closingTitle[1]} <span>{t.closingTitle[2]}</span></h2>
         <div className="closing-bottom">

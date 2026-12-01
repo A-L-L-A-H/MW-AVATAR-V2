@@ -128,9 +128,17 @@ export function SiteFooter() {
           <ArrowUpRight size={17} />
         </Link>
       </div>
+      <div className="footer-collab" aria-label="A-L-L-A-H.COM X AVATAR.NET.ID">
+        <span className="footer-collab-meta">UTC+7 // 06°S</span>
+        <div className="footer-collab-mark">
+          <span>A-L-L-A-H.COM</span>
+          <span className="footer-collab-x" aria-hidden="true">X</span>
+          <span>AVATAR.NET.ID</span>
+        </div>
+        <span className="footer-collab-meta">{t.built}</span>
+      </div>
       <div className="footer-bottom">
         <span>© {new Date().getFullYear()} AVATAR SYSTEMS WORKSHOP</span>
-        <span>{t.built}</span>
         <div>
           <Link href={localizedPath(locale, 'products')}>{t.products}</Link>
           <Link href={localizedPath(locale, 'services')}>{t.services}</Link>

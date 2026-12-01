@@ -105,8 +105,8 @@ function RadarPage({locale}:{locale:Locale}){
       </section>
       <section className="radar-capabilities section-pad">
         <div className="section-kicker">
-          <span>{locale === 'id' ? 'KEMAMPUAN / SINYAL YANG DAPAT DIAMATI' : 'CAPABILITIES / OBSERVABLE SIGNALS'}</span>
-          <span>{locale === 'id' ? 'TANPA SULAP. HANYA KONTEKS.' : 'NO MAGIC. JUST CONTEXT.'}</span>
+          <span>{locale === 'id' ? 'KEMAMPUAN / SINYAL YANG TERPANTAU' : 'CAPABILITIES / OBSERVABLE SIGNALS'}</span>
+          <span>{locale === 'id' ? 'TANPA SULAP. TANPA NGINTIP.' : 'NO MAGIC. NO SNOOPING.'}</span>
         </div>
         <div className="capability-grid">
           {t.capabilities.map((item, i) => (
@@ -172,10 +172,10 @@ function ServicePage({locale,serviceKey}:{locale:Locale;serviceKey:string}){
         </div>
       </section>
       <section className="service-end">
-        <span>{locale === 'id' ? 'BELUM YAKIN BIDANG MANA YANG COCOK?' : 'NOT SURE WHICH DISCIPLINE FITS?'}</span>
-        <p>{locale === 'id' ? 'Ceritakan yang sedang terjadi. Kita cari bentuk solusinya bersama.' : 'Tell us what is happening. We can work out the shape of it together.'}</p>
+        <span>{locale === 'id' ? 'BINGUNG MASUK BIDANG YANG MANA?' : 'NOT SURE WHICH DISCIPLINE FITS?'}</span>
+        <p>{locale === 'id' ? 'Ceritain aja dulu yang lagi kejadian. Nanti kita petain bareng tanpa ribet.' : 'Tell us what is happening first. We will map out the shape of it together.'}</p>
         <Link className="button button-dark" href={localizedPath(locale, 'contact')}>
-          {locale === 'id' ? 'Diskusikan proyek' : 'Talk through a project'}<ArrowUpRight size={17} />
+          {locale === 'id' ? 'Ngobrolin proyek' : 'Talk through a project'}<ArrowUpRight size={17} />
         </Link>
       </section>
     </main>
@@ -222,7 +222,7 @@ function AboutPage({locale}:{locale:Locale}){
         <div className="about-copy">
           {t.copy.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
           <p className="about-signature">
-            {locale === 'id' ? <>Sedikit kekacauan.<br />Banyak rekayasa.</> : <>A little chaos.<br />A lot of engineering.</>}
+            {locale === 'id' ? <>Agak nakal di gaya.<br />Lurus di niat & rekayasa.</> : <>Cheeky on the outside.<br />Clean hands in the code.</>}
           </p>
         </div>
       </section>
