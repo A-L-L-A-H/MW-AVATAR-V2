@@ -249,3 +249,172 @@ test('FirebaseInquiryRepository enforces InquiryRepository contract and rejects 
   await assert.rejects(() => repo.deleteInquiryNote('bad/id', 'note_1'), /Invalid inquiry or note id/)
   assert.equal(dbAccessed, false)
 })
+
+test('mapTopicToDiscipline routes RADAR, E-ISP, and CALO topics to first-class disciplines', async () => {
+  const { mapTopicToDiscipline, PROJECT_DISCIPLINES } = await import('../domain/operations')
+  assert.ok(PROJECT_DISCIPLINES.includes('e-isp'))
+  assert.ok(PROJECT_DISCIPLINES.includes('calo'))
+  assert.equal(mapTopicToDiscipline('RADAR telemetry node'), 'radar')
+  assert.equal(mapTopicToDiscipline('E-ISP billing & QRIS'), 'e-isp')
+  assert.equal(mapTopicToDiscipline('CALO MoE public API'), 'calo')
+  assert.equal(mapTopicToDiscipline('MikroTik BGP edge'), 'connect')
+})
+
+test('AdminRepository enforces owner anti-lockout and input validation', async () => {
+  const {
+    BOOTSTRAPPED_OWNER_EMAIL,
+    canDeactivateAdmin,
+    InMemoryOperationsAdapter,
+  } = await import('../index')
+
+  const provider = new InMemoryOperationsAdapter()
+  const owner = await provider.admins.upsertAdmin({
+    uid: 'uid_owner_01',
+    email: BOOTSTRAPPED_OWNER_EMAIL,
+    displayName: 'Reza Owner',
+    role: 'owner',
+    active: true,
+  })
+  assert.equal(owner.role, 'owner')
+  assert.equal(canDeactivateAdmin(owner.email, false), false)
+  assert.equal(canDeactivateAdmin(owner.email, true), true)
+
+  await assert.rejects(
+    () => provider.admins.setAdminActive(owner.uid, false),
+    /Cannot deactivate the bootstrapped owner/,
+  )
+  // Upserting bootstrapped owner with active: false coerces active back to true (anti-lockout)
+  const coercedOwner = await provider.admins.upsertAdmin({
+    uid: owner.uid,
+    email: BOOTSTRAPPED_OWNER_EMAIL,
+    displayName: 'Reza Owner',
+    role: 'owner',
+    active: false,
+  })
+  assert.equal(coercedOwner.active, true)
+
+  const staff = await provider.admins.upsertAdmin({
+    uid: 'uid_staff_02',
+    email: 'ops@avatar.net.id',
+    displayName: 'Ops Engineer',
+    role: 'admin',
+    active: true,
+  })
+  assert.equal(canDeactivateAdmin(staff.email, false), true)
+  await provider.admins.setAdminActive(staff.uid, false)
+  const admins = await provider.admins.listAdmins()
+  const fetchedStaff = admins.find((a) => a.uid === 'uid_staff_02')
+  assert.equal(fetchedStaff?.active, false)
+})
+
+test('Zero-PII InquiryPublicStatus shadow tracks status updates without exposing PII', async () => {
+  const {
+    computeInquiryLookupHash,
+    InMemoryOperationsAdapter,
+    generateLookupToken,
+    isValidLookupHash,
+    validatePublicInquiryInput,
+  } = await import('../index')
+
+  const provider = new InMemoryOperationsAdapter()
+  const validated = validatePublicInquiryInput({
+    name: 'Dewi Lestari',
+    email: 'dewi@rtnet.id',
+    organization: 'RT/RW Net Harapan',
+    category: 'project_proposal',
+    topic: 'E-ISP QRIS Deployment',
+    message: 'Need portable E-ISP billing for 320 subscribers across 2 MikroTik routers.',
+    locale: 'id',
+  })
+  assert.equal(validated.ok, true)
+  if (!validated.ok) return
+
+  const token = generateLookupToken()
+  const lookupHash = await computeInquiryLookupHash(validated.data.referenceCode, token)
+  assert.equal(isValidLookupHash(lookupHash), true)
+
+  await provider.inquiries.createPublicInquiry(validated.data, lookupHash)
+
+  const initialShadow = await provider.inquiries.getPublicStatusByHash(lookupHash)
+  assert.ok(initialShadow)
+  assert.equal(initialShadow.statusLabel, 'Received')
+  assert.equal(initialShadow.referenceCode, validated.data.referenceCode)
+  assert.equal('email' in initialShadow, false)
+  assert.equal('name' in initialShadow, false)
+  assert.equal('message' in initialShadow, false)
+
+  await provider.inquiries.update(validated.data.id, { status: 'reviewing' })
+  const reviewingShadow = await provider.inquiries.getPublicStatusByHash(lookupHash)
+  assert.equal(reviewingShadow?.statusLabel, 'Under Review')
+
+  await provider.inquiries.update(validated.data.id, { status: 'accepted' })
+  const acceptedShadow = await provider.inquiries.getPublicStatusByHash(lookupHash)
+  assert.equal(acceptedShadow?.statusLabel, 'Active Project')
+
+  assert.equal(await provider.inquiries.getPublicStatusByHash('short-invalid-hash'), null)
+})
+
+test('convertToProjectAtomically guarantees 1:1 idempotent conversion and rejects terminal rejected/archived inquiries', async () => {
+  const {
+    InMemoryOperationsAdapter,
+    validatePublicInquiryInput,
+  } = await import('../index')
+
+  const provider = new InMemoryOperationsAdapter()
+  const validated = validatePublicInquiryInput({
+    name: 'Budi Santoso',
+    email: 'budi@ispdesa.id',
+    organization: 'Desa Fiber',
+    category: 'project_proposal',
+    topic: 'E-ISP Rollout',
+    projectScope: 'Portable billing + RADAR discovery',
+    message: 'Rolling out E-ISP across 3 rural MikroTik sites next month.',
+    locale: 'id',
+  })
+  assert.equal(validated.ok, true)
+  if (!validated.ok) return
+
+  const inquiry = await provider.inquiries.create(validated.data)
+
+  const firstConversion = await provider.inquiries.convertToProjectAtomically(inquiry, adminActor)
+  assert.equal(firstConversion.alreadyConverted, false)
+  assert.equal(firstConversion.project.sourceInquiryId, inquiry.id)
+  assert.equal(firstConversion.project.discipline, 'e-isp')
+
+  const updatedInquiry = await provider.inquiries.getById(inquiry.id)
+  assert.equal(updatedInquiry?.status, 'accepted')
+
+  const inquiryNotes = await provider.inquiries.listInquiryNotes(inquiry.id)
+  assert.equal(inquiryNotes.some((n) => n.kind === 'status_change'), true)
+
+  const projectActivities = await provider.projects.listProjectActivity(firstConversion.project.id)
+  assert.equal(projectActivities.length, 1)
+
+  // Replay conversion: must be strictly idempotent and return the same project without creating duplicates
+  const replayConversion = await provider.inquiries.convertToProjectAtomically(inquiry, adminActor)
+  assert.equal(replayConversion.alreadyConverted, true)
+  assert.equal(replayConversion.project.id, firstConversion.project.id)
+
+  const allProjects = await provider.projects.listProjects()
+  assert.equal(allProjects.length, 1)
+
+  // Rejected inquiry must not convert
+  const rejectedInput = validatePublicInquiryInput({
+    name: 'Spam Test',
+    email: 'spam@example.com',
+    category: 'contact',
+    topic: 'General',
+    message: 'Unqualified inquiry that will be rejected before conversion.',
+    locale: 'en',
+  })
+  assert.equal(rejectedInput.ok, true)
+  if (!rejectedInput.ok) return
+  const rejectedInq = await provider.inquiries.create(rejectedInput.data)
+  await provider.inquiries.update(rejectedInq.id, { status: 'rejected' })
+
+  await assert.rejects(
+    () => provider.inquiries.convertToProjectAtomically(rejectedInq, adminActor),
+    /Cannot convert rejected inquiry/,
+  )
+})
+

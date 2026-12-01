@@ -117,7 +117,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
         && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160
         && data.summary is string && data.summary.size() <= 2000
-        && data.discipline in ['connect', 'host', 'build', 'run', 'radar', 'mixed']
+        && data.discipline in ['connect', 'host', 'build', 'run', 'radar', 'e-isp', 'calo', 'mixed']
         && data.status in ['planning', 'active', 'on_hold', 'completed', 'archived']
         && data.priority in ['low', 'medium', 'high', 'urgent']
         && data.ownerName is string && data.ownerName.size() <= 120
@@ -160,7 +160,29 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // 1. Admins collection (PII isolated; owner-only writes, self or owner get)
+    function isValidLookupHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidInquiryPublicStatus(data) {
+      return data.keys().hasAll(['referenceCode', 'statusLabel', 'updatedAt'])
+        && data.keys().hasOnly(['referenceCode', 'statusLabel', 'updatedAt'])
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 32
+        && data.statusLabel in ['Received', 'Under Review', 'Proposal Sent', 'Active Project', 'Archived']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInquiryConversionLock(data, inquiryId) {
+      return data.keys().hasAll(['inquiryId', 'projectId', 'projectCode', 'convertedByUid', 'createdAt'])
+        && data.keys().hasOnly(['inquiryId', 'projectId', 'projectCode', 'convertedByUid', 'createdAt'])
+        && data.inquiryId is string && data.inquiryId == inquiryId && isValidId(data.inquiryId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.projectCode is string && data.projectCode.size() >= 2 && data.projectCode.size() <= 32
+        && data.convertedByUid is string && data.convertedByUid == request.auth.uid && isValidId(data.convertedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Admins collection (PII isolated; owner-only writes, self or owner get, owner anti-lockout)
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isOwnerEmail());
       allow list: if isOwnerEmail();
@@ -175,8 +197,11 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (existing().email != 'mohammedrezzafahlevi@gmail.com' || incoming().active == true)
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt']);
-      allow delete: if isValidId(adminId) && isOwnerEmail();
+      allow delete: if isValidId(adminId)
+        && isOwnerEmail()
+        && existing().email != 'mohammedrezzafahlevi@gmail.com';
     }
 
     // 2. Inquiries collection
@@ -233,6 +258,38 @@ service cloud.firestore {
       }
     }
 
+    // 2b. Zero-PII public inquiry status lookup shadow (direct get by 64-char SHA-256 hash only; never listable)
+    match /inquiry_status/{lookupHash} {
+      allow get: if isValidLookupHash(lookupHash);
+      allow list: if false;
+      allow create: if isValidLookupHash(lookupHash)
+        && isValidInquiryPublicStatus(incoming())
+        && incoming().statusLabel == 'Received'
+        && incoming().updatedAt == request.time
+        && !exists(/databases/$(database)/documents/inquiry_status/$(lookupHash));
+      allow update: if isValidLookupHash(lookupHash)
+        && isAdmin()
+        && isValidInquiryPublicStatus(incoming())
+        && incoming().referenceCode == existing().referenceCode
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['statusLabel', 'updatedAt']);
+      allow delete: if isValidLookupHash(lookupHash) && isAdmin();
+    }
+
+    // 2c. Atomic 1:1 Inquiry -> Project conversion lock (create-once, immutable, admin-only)
+    match /inquiry_conversion_locks/{inquiryId} {
+      allow get: if isValidId(inquiryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inquiryId)
+        && isAdmin()
+        && isValidInquiryConversionLock(incoming(), inquiryId)
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/inquiry_conversion_locks/$(inquiryId))
+        && exists(/databases/$(database)/documents/inquiries/$(inquiryId));
+      allow update: if false;
+      allow delete: if false;
+    }
+
     // 3. Projects collection (Admin-only)
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && isAdmin();
@@ -266,7 +323,10 @@ service cloud.firestore {
           && incoming().ownerUid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/projects/$(projectId));
+          && (
+            exists(/databases/$(database)/documents/projects/$(projectId))
+            || existsAfter(/databases/$(database)/documents/projects/$(projectId))
+          );
         allow update: if isValidId(projectId) && isValidId(taskId)
           && isAdmin()
           && isValidProjectTask(incoming(), projectId)
@@ -293,7 +353,10 @@ service cloud.firestore {
           && isAdmin()
           && isValidProjectActivity(incoming(), projectId)
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/projects/$(projectId));
+          && (
+            exists(/databases/$(database)/documents/projects/$(projectId))
+            || existsAfter(/databases/$(database)/documents/projects/$(projectId))
+          );
         allow update: if false;
         allow delete: if isValidId(projectId) && isValidId(entryId) && isAdmin();
       }

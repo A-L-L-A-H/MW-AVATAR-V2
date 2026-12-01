@@ -6,14 +6,18 @@ import {
   PRIORITIES,
   PROJECT_DISCIPLINES,
   PROJECT_STATUSES,
+  PUBLIC_INQUIRY_STATUS_LABELS,
   TASK_KINDS,
   TASK_STATUSES,
   type AdminActor,
+  type AdminProfile,
   type Inquiry,
   type InquiryCategory,
   type InquiryNote,
   type InquiryNoteCreateInput,
   type InquiryNoteKind,
+  type InquiryPublicStatus,
+  type InquiryPublicStatusLabel,
   type InquiryStatus,
   type InquiryUpdateInput,
   type Priority,
@@ -31,6 +35,8 @@ export const FIRESTORE_COLLECTIONS = {
   admins: 'admins',
   inquiries: 'inquiries',
   inquiryNotes: 'notes',
+  inquiryStatus: 'inquiry_status',
+  inquiryConversionLocks: 'inquiry_conversion_locks',
   projects: 'projects',
   projectTasks: 'tasks',
   projectActivity: 'activity',
@@ -252,5 +258,36 @@ export function mapFirestoreDocToProjectActivity(
     authorUid: String(data.authorUid ?? ''),
     authorEmail: String(data.authorEmail ?? ''),
     createdAt: timestampToIso(data.createdAt),
+  }
+}
+
+export function mapFirestoreDocToAdminProfile(
+  uid: string,
+  data: Record<string, unknown>,
+): AdminProfile {
+  return {
+    uid: String(data.uid ?? uid),
+    email: String(data.email ?? ''),
+    displayName: String(data.displayName ?? ''),
+    role: data.role === 'owner' ? 'owner' : 'admin',
+    active: Boolean(data.active),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  }
+}
+
+export function mapFirestoreDocToInquiryPublicStatus(
+  lookupHash: string,
+  data: Record<string, unknown>,
+): InquiryPublicStatus {
+  return {
+    lookupHash,
+    referenceCode: String(data.referenceCode ?? ''),
+    statusLabel: asEnum<InquiryPublicStatusLabel>(
+      data.statusLabel,
+      PUBLIC_INQUIRY_STATUS_LABELS,
+      'Received',
+    ),
+    updatedAt: timestampToIso(data.updatedAt),
   }
 }

@@ -6,6 +6,8 @@ const routes = [
   '',
   'products',
   'products/radar',
+  'products/e-isp',
+  'products/calo',
   'services',
   'services/connect',
   'services/host',

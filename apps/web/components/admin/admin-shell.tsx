@@ -11,8 +11,9 @@ import {
   verifyAdminRole,
 } from '@/lib/adapters/firebase/client'
 import {
-  mapTopicToDiscipline,
   type AdminActor,
+  type AdminProfile,
+  type AdminProfileUpsertInput,
   type Inquiry,
   type InquiryNote,
   type InquiryNoteKind,
@@ -23,13 +24,14 @@ import {
   type ProjectTaskCreateInput,
   type ProjectTaskUpdateInput,
   type ProjectUpdateInput,
-} from '@/lib/domain/operations'
+} from '@avatar/db'
 import { getOperationsProvider } from '@/lib/repositories/provider'
 import { localizedPath, type Locale } from '@/lib/i18n'
 import { InquiriesPanel } from '@/components/admin/inquiries-panel'
 import { ProjectsPanel } from '@/components/admin/projects-panel'
+import { TeamPanel } from '@/components/admin/team-panel'
 
-type AdminTab = 'inquiries' | 'projects'
+type AdminTab = 'inquiries' | 'projects' | 'team'
 
 export function AdminDashboard({ locale }: { locale: Locale }) {
   const [authState, setAuthState] = useState<'loading' | 'signed_out' | 'unauthorized' | 'authorized'>('loading')
@@ -48,6 +50,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
   const [projectTasks, setProjectTasks] = useState<ProjectTask[]>([])
   const [projectActivity, setProjectActivity] = useState<ProjectActivity[]>([])
   const [projectDetailLoading, setProjectDetailLoading] = useState(false)
+  const [admins, setAdmins] = useState<AdminProfile[]>([])
 
   const [loadingData, setLoadingData] = useState(false)
   const [bannerError, setBannerError] = useState<string | null>(null)
@@ -94,12 +97,14 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
     setLoadingData(true)
     setBannerError(null)
     try {
-      const [inqList, prjList] = await Promise.all([
+      const [inqList, prjList, adminList] = await Promise.all([
         provider.inquiries.listInquiries(),
         provider.projects.listProjects(),
+        actor?.role === 'owner' ? provider.admins.listAdmins().catch(() => []) : Promise.resolve([]),
       ])
       setInquiries(inqList)
       setProjects(prjList)
+      setAdmins(adminList)
       setSelectedInquiryId((prev) => (prev && inqList.some((i) => i.id === prev) ? prev : inqList[0]?.id ?? null))
       setSelectedProjectId((prev) => (prev && prjList.some((p) => p.id === prev) ? prev : prjList[0]?.id ?? null))
     } catch (err) {
@@ -107,7 +112,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
     } finally {
       setLoadingData(false)
     }
-  }, [authState, provider])
+  }, [authState, actor?.role, provider])
 
   useEffect(() => {
     if (authState === 'authorized') {
@@ -166,6 +171,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
     await signOutAdmin()
     setInquiries([])
     setProjects([])
+    setAdmins([])
     setInquiryNotes([])
     setProjectTasks([])
     setProjectActivity([])
@@ -173,7 +179,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
 
   if (authState === 'loading') {
     return (
-      <main className="admin-gate section-pad">
+      <main id="main-content" className="admin-gate section-pad">
         <div className="admin-gate-card">
           <span className="mono-label">AVATAR · OPERATIONS AUTH</span>
           <h1>{locale === 'id' ? 'Memverifikasi sesi admin...' : 'Verifying admin session...'}</h1>
@@ -185,7 +191,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
 
   if (authState === 'signed_out') {
     return (
-      <main className="admin-gate section-pad">
+      <main id="main-content" className="admin-gate section-pad">
         <div className="admin-gate-card">
           <AvatarSectionKicker
             left={locale === 'id' ? 'AVATAR · OPERASIONAL INTERNAL' : 'AVATAR · INTERNAL OPERATIONS'}
@@ -217,6 +223,9 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
               <LogIn size={16} />
               {locale === 'id' ? 'Masuk dengan Google' : 'Sign in with Google'}
             </button>
+            <Link className="text-link" href={localizedPath(locale, 'about#admin-onboarding')}>
+              {locale === 'id' ? 'Panduan onboarding admin' : 'Admin onboarding guide'}
+            </Link>
             <Link className="text-link" href={localizedPath(locale)}>
               <ArrowLeft size={14} />
               {locale === 'id' ? 'Kembali ke situs publik' : 'Return to public site'}
@@ -233,7 +242,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
 
   if (authState === 'unauthorized' || !actor) {
     return (
-      <main className="admin-gate section-pad">
+      <main id="main-content" className="admin-gate section-pad">
         <div className="admin-gate-card">
           <span className="mono-label">ACCESS RESTRICTED · RBAC</span>
           <h1 className="admin-gate-heading-icon">
@@ -250,6 +259,9 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
               <LogOut size={16} />
               {locale === 'id' ? 'Keluar & ganti akun' : 'Sign out & switch account'}
             </button>
+            <Link className="text-link" href={localizedPath(locale, 'about#admin-onboarding')}>
+              {locale === 'id' ? 'Baca panduan akses RBAC' : 'Read RBAC onboarding guide'}
+            </Link>
             <Link className="text-link" href={localizedPath(locale)}>
               <ArrowLeft size={14} />
               {locale === 'id' ? 'Kembali ke situs publik' : 'Back to public site'}
@@ -268,7 +280,7 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
     projects.filter((p) => p.priority === 'urgent' && p.status !== 'archived').length
 
   return (
-    <main className="admin-shell">
+    <main id="main-content" className="admin-shell">
       <header className="admin-topbar">
         <div className="admin-topbar-left">
           <span className="mono-label">AVATAR OPERATIONS</span>
@@ -335,6 +347,15 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
         >
           02. {locale === 'id' ? 'Manajemen Proyek' : 'Project Management'} ({projects.length})
         </button>
+        {actor.role === 'owner' ? (
+          <button
+            type="button"
+            className={tab === 'team' ? 'admin-primary-tab is-active' : 'admin-primary-tab'}
+            onClick={() => setTab('team')}
+          >
+            03. {locale === 'id' ? 'Tim & Akses RBAC' : 'Team & RBAC'} ({admins.length})
+          </button>
+        ) : null}
       </nav>
 
       {bannerError ? (
@@ -409,34 +430,28 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
           }}
           onConvertToProject={async (inquiry) => {
             setBannerError(null)
-            const created = await provider.projects.createProject(
-              {
-                title: inquiry.projectScope || `${inquiry.topic} — ${inquiry.organization || inquiry.name}`,
-                clientName: inquiry.organization || inquiry.name,
-                summary: inquiry.message.slice(0, 600),
-                discipline: mapTopicToDiscipline(inquiry.topic),
-                status: 'planning',
-                priority: inquiry.priority,
-                ownerName: inquiry.assignedTo || actor.displayName,
-                sourceInquiryId: inquiry.id,
-              },
-              actor,
+            const result = await provider.inquiries.convertToProjectAtomically(inquiry, actor)
+            const created = result.project
+            setProjects((prev) =>
+              prev.some((p) => p.id === created.id) ? prev : [created, ...prev],
             )
-            await provider.inquiries.updateInquiry(inquiry.id, { status: 'accepted' })
-            setProjects((prev) => [created, ...prev])
             setInquiries((prev) =>
               prev.map((item) => (item.id === inquiry.id ? { ...item, status: 'accepted' } : item)),
             )
             setSelectedProjectId(created.id)
             setTab('projects')
             setBannerNotice(
-              locale === 'id'
-                ? `Proyek ${created.code} dibuat dari inquiry ${inquiry.referenceCode}.`
-                : `Project ${created.code} created from inquiry ${inquiry.referenceCode}.`,
+              result.alreadyConverted
+                ? locale === 'id'
+                  ? `Inquiry ${inquiry.referenceCode} sudah terhubung ke proyek ${created.code} (idempoten).`
+                  : `Inquiry ${inquiry.referenceCode} was already converted to project ${created.code}.`
+                : locale === 'id'
+                  ? `Proyek ${created.code} dibuat secara atomik dari inquiry ${inquiry.referenceCode}.`
+                  : `Project ${created.code} created atomically from inquiry ${inquiry.referenceCode}.`,
             )
           }}
         />
-      ) : (
+      ) : tab === 'projects' ? (
         <ProjectsPanel
           locale={locale}
           projects={projects}
@@ -486,6 +501,48 @@ export function AdminDashboard({ locale }: { locale: Locale }) {
             setBannerError(null)
             const entry = await provider.projects.addProjectActivity(projectId, message, actor)
             setProjectActivity((prev) => [entry, ...prev])
+          }}
+        />
+      ) : (
+        <TeamPanel
+          locale={locale}
+          actor={actor}
+          admins={admins}
+          loading={loadingData}
+          onUpsertAdmin={async (input: AdminProfileUpsertInput) => {
+            setBannerError(null)
+            const saved = await provider.admins.upsertAdmin(input, actor)
+            setAdmins((prev) => {
+              const exists = prev.some((item) => item.uid === saved.uid)
+              return exists
+                ? prev.map((item) => (item.uid === saved.uid ? saved : item))
+                : [saved, ...prev]
+            })
+            setBannerNotice(
+              locale === 'id'
+                ? `Akun admin ${saved.email} berhasil disimpan.`
+                : `Admin account ${saved.email} saved.`,
+            )
+          }}
+          onToggleActive={async (uid: string, active: boolean) => {
+            setBannerError(null)
+            await provider.admins.setAdminActive(uid, active, actor)
+            setAdmins((prev) =>
+              prev.map((item) =>
+                item.uid === uid
+                  ? { ...item, active, updatedAt: new Date().toISOString() }
+                  : item,
+              ),
+            )
+            setBannerNotice(
+              locale === 'id'
+                ? active
+                  ? 'Akses admin diaktifkan kembali.'
+                  : 'Akses admin dinonaktifkan.'
+                : active
+                  ? 'Admin access re-activated.'
+                  : 'Admin access deactivated.',
+            )
           }}
         />
       )}

@@ -31,6 +31,8 @@ export const PROJECT_DISCIPLINES = [
   'build',
   'run',
   'radar',
+  'e-isp',
+  'calo',
   'mixed',
 ] as const
 export type ProjectDiscipline = (typeof PROJECT_DISCIPLINES)[number]
@@ -56,11 +58,60 @@ export const TASK_STATUSES = [
 ] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
+export const PUBLIC_INQUIRY_STATUS_LABELS = [
+  'Received',
+  'Under Review',
+  'Proposal Sent',
+  'Active Project',
+  'Archived',
+] as const
+export type InquiryPublicStatusLabel = (typeof PUBLIC_INQUIRY_STATUS_LABELS)[number]
+
+export const BOOTSTRAPPED_OWNER_EMAIL = 'mohammedrezzafahlevi@gmail.com'
+
 export interface AdminActor {
   uid: string
   email: string
   displayName: string
   role: 'owner' | 'admin'
+}
+
+export interface AdminProfile {
+  uid: string
+  email: string
+  displayName: string
+  role: 'owner' | 'admin'
+  active: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminProfileUpsertInput {
+  uid: string
+  email: string
+  displayName: string
+  role: 'owner' | 'admin'
+  active: boolean
+}
+
+export interface InquiryPublicStatus {
+  lookupHash: string
+  referenceCode: string
+  statusLabel: InquiryPublicStatusLabel
+  updatedAt: string
+}
+
+export interface InquiryConversionLock {
+  inquiryId: string
+  projectId: string
+  projectCode: string
+  convertedByUid: string
+  createdAt: string
+}
+
+export interface ConvertInquiryResult {
+  project: Project
+  alreadyConverted: boolean
 }
 
 export interface Inquiry {
@@ -491,12 +542,94 @@ export function filterProjects(
 
 export function mapTopicToDiscipline(topic: string): ProjectDiscipline {
   const lower = topic.toLowerCase()
-  if (lower.includes('radar')) return 'radar'
+  if (lower.includes('radar') || lower.includes('dns') || lower.includes('telemetry')) return 'radar'
+  if (lower.includes('e-isp') || lower.includes('eisp') || lower.includes('billing') || lower.includes('qris') || lower.includes('isolir')) return 'e-isp'
+  if (lower.includes('calo') || lower.includes('moe') || lower.includes('ai gateway') || lower.includes('llm')) return 'calo'
   if (lower.includes('connect') || lower.includes('mikrotik') || lower.includes('network')) return 'connect'
   if (lower.includes('host') || lower.includes('server') || lower.includes('vps')) return 'host'
   if (lower.includes('build') || lower.includes('software') || lower.includes('web')) return 'build'
   if (lower.includes('run') || lower.includes('support') || lower.includes('audit')) return 'run'
   return 'mixed'
+}
+
+export function mapInquiryStatusToPublicLabel(status: InquiryStatus): InquiryPublicStatusLabel {
+  switch (status) {
+    case 'new':
+      return 'Received'
+    case 'reviewing':
+    case 'qualified':
+    case 'in_discussion':
+      return 'Under Review'
+    case 'proposal_sent':
+      return 'Proposal Sent'
+    case 'accepted':
+      return 'Active Project'
+    case 'rejected':
+    case 'archived':
+      return 'Archived'
+  }
+}
+
+const LOOKUP_HASH_RE = /^[a-f0-9]{64}$/
+
+export function isValidLookupHash(hash: string): boolean {
+  return LOOKUP_HASH_RE.test(hash)
+}
+
+export function generateLookupToken(byteLength = 16): string {
+  const bytes = new Uint8Array(byteLength)
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < byteLength; i++) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function computeInquiryLookupHash(
+  referenceCode: string,
+  lookupToken: string,
+): Promise<string> {
+  const normalized = `${cleanText(referenceCode, 32).toUpperCase()}:${cleanText(lookupToken, 128)}`
+  const encoded = new TextEncoder().encode(normalized)
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded)
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function validateAdminProfileInput(
+  raw: AdminProfileUpsertInput,
+): { ok: true; data: AdminProfileUpsertInput } | { ok: false; error: string } {
+  const uid = cleanText(raw.uid, 128)
+  if (!isValidEntityId(uid)) {
+    return { ok: false, error: 'Invalid admin uid.' }
+  }
+  const email = cleanText(raw.email, 200).toLowerCase()
+  if (email.length < 5 || !EMAIL_RE.test(email)) {
+    return { ok: false, error: 'Provide a valid admin email address.' }
+  }
+  const displayName = cleanText(raw.displayName, 120)
+  if (displayName.length < 1) {
+    return { ok: false, error: 'Admin display name is required.' }
+  }
+  const role: 'owner' | 'admin' = raw.role === 'owner' ? 'owner' : 'admin'
+  const active = email === BOOTSTRAPPED_OWNER_EMAIL ? true : Boolean(raw.active)
+  return {
+    ok: true,
+    data: {
+      uid,
+      email,
+      displayName,
+      role,
+      active,
+    },
+  }
+}
+
+export function canDeactivateAdmin(targetEmail: string, active: boolean): boolean {
+  if (active) return true
+  return targetEmail.trim().toLowerCase() !== BOOTSTRAPPED_OWNER_EMAIL
 }
 
 export const INQUIRY_STATUS_LABELS: Record<InquiryStatus, string> = {

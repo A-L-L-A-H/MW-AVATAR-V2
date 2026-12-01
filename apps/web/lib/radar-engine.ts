@@ -733,20 +733,80 @@ export function sanitizeCsvCell(value: string): string {
   return safe
 }
 
+export function anonymizeRadarOverview(overview: RadarOverview): RadarOverview {
+  const aliasByDeviceId = new Map<string, { label: string; ipToken: string; host: string }>()
+  overview.devices.forEach((d, idx) => {
+    const seq = String(idx + 1).padStart(2, '0')
+    aliasByDeviceId.set(d.id, {
+      label: `HOST-${seq}`,
+      ipToken: `REDACTED-IP-${seq}`,
+      host: `host-${seq}`,
+    })
+  })
+
+  const anonymizedDevices: RadarDevice[] = overview.devices.map((d, idx) => {
+    const seq = String(idx + 1).padStart(2, '0')
+    const mapped = aliasByDeviceId.get(d.id) ?? {
+      label: `HOST-${seq}`,
+      ipToken: `REDACTED-IP-${seq}`,
+      host: `host-${seq}`,
+    }
+    return {
+      ...d,
+      ip: mapped.ipToken,
+      mac: 'MAC-REDACTED',
+      hostname: mapped.host,
+      label: mapped.label,
+      owner: 'ANON',
+      group: 'ANON-GROUP',
+    }
+  })
+
+  const ipv4Re = /^\d{1,3}(?:\.\d{1,3}){3}$/
+  const anonymizedObservations: RadarObservation[] = overview.observations.map((obs) => {
+    const mapped = aliasByDeviceId.get(obs.deviceId)
+    return {
+      ...obs,
+      sourceIp: mapped?.ipToken ?? 'REDACTED-IP-00',
+      deviceLabel: mapped?.label ?? 'HOST-00',
+      domain: ipv4Re.test(obs.domain) ? 'redacted-ip.internal' : obs.domain,
+    }
+  })
+
+  const anonymizedCategories: RadarCategoryStat[] = overview.categories.map((cat) => ({
+    ...cat,
+    topDomains: cat.topDomains.map((dom) => (ipv4Re.test(dom) ? 'redacted-ip.internal' : dom)),
+  }))
+
+  return {
+    ...overview,
+    categories: anonymizedCategories,
+    devices: anonymizedDevices,
+    observations: anonymizedObservations,
+  }
+}
+
 export function formatUsageReport(
   overview: RadarOverview,
   format: 'json' | 'csv' | 'markdown',
+  options?: { anonymize?: boolean },
 ): { body: string; contentType: string } {
+  const target = options?.anonymize ? anonymizeRadarOverview(overview) : overview
+
   if (format === 'json') {
     return {
-      body: JSON.stringify(overview, null, 2),
+      body: JSON.stringify(
+        options?.anonymize ? { ...target, anonymized: true } : target,
+        null,
+        2,
+      ),
       contentType: 'application/json; charset=utf-8',
     }
   }
 
   if (format === 'csv') {
     const header = 'device_label,owner,group,ip,mac,top_category,queries,rx_bytes,tx_bytes,total_mb'
-    const rows = overview.devices.map((d) => {
+    const rows = target.devices.map((d) => {
       const totalMb = ((d.rxBytes + d.txBytes) / (1024 * 1024)).toFixed(2)
       return [
         sanitizeCsvCell(d.label),
@@ -770,17 +830,20 @@ export function formatUsageReport(
   const lines = [
     '# RADAR Usage Report',
     '',
-    `- **Generated**: ${overview.generatedAt}`,
-    `- **Engine**: \`${overview.engine}\` v${overview.version}`,
-    `- **Total Bandwidth**: RX ${formatBytes(overview.totalRxBytes)} / TX ${formatBytes(overview.totalTxBytes)}`,
-    `- **Active Devices**: ${overview.activeDevices} | **Observed Signals**: ${overview.totalSignals}`,
-    `- **Top Observable Category**: ${overview.topCategory} | **Peak Window**: ${overview.peakHour}`,
+    `- **Generated**: ${target.generatedAt}`,
+    `- **Engine**: \`${target.engine}\` v${target.version}`,
+    ...(options?.anonymize
+      ? ['- **Privacy Mode**: Anonymized (Zero IP/MAC/Owner identifiers)']
+      : []),
+    `- **Total Bandwidth**: RX ${formatBytes(target.totalRxBytes)} / TX ${formatBytes(target.totalTxBytes)}`,
+    `- **Active Devices**: ${target.activeDevices} | **Observed Signals**: ${target.totalSignals}`,
+    `- **Top Observable Category**: ${target.topCategory} | **Peak Window**: ${target.peakHour}`,
     '',
     '## Observable Domain Categories',
     '',
     '| Category | Signals | Share | Bandwidth | Top Domains |',
     '| --- | ---: | ---: | ---: | --- |',
-    ...overview.categories.map(
+    ...target.categories.map(
       (c) =>
         `| ${c.category} | ${c.queries} | ${c.sharePct.toFixed(1)}% | ${formatBytes(c.totalBytes)} | ${c.topDomains.join(', ')} |`,
     ),
@@ -789,7 +852,7 @@ export function formatUsageReport(
     '',
     '| Device | Owner | IP | Top Category | Signals | Bandwidth |',
     '| --- | --- | --- | --- | ---: | ---: |',
-    ...overview.devices.map(
+    ...target.devices.map(
       (d) =>
         `| ${d.label} | ${d.owner} | \`${d.ip}\` | ${d.topCategory} | ${d.queryCount} | ${formatBytes(d.rxBytes + d.txBytes)} |`,
     ),

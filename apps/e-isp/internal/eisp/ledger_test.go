@@ -1,6 +1,7 @@
 package eisp
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,5 +110,83 @@ func TestBuildRouterOSCommandSanitizesInjection(t *testing.T) {
 	cmd := BuildRouterOSCommand(`bad"; /system reboot; #`, "pppoe", "ISOLATE", "pppoe-20m", "ISOLIR-HALUS")
 	if strings.Contains(cmd, "; /system") {
 		t.Fatalf("expected RouterOS injection tokens stripped, got %q", cmd)
+	}
+}
+
+func TestCashPaymentSettlementAndTwoPhaseSafeIsolir(t *testing.T) {
+	mdr, net := CalculateMdrFee(100000, DefaultQrisMdrBps)
+	if mdr != 700 || net != 99300 {
+		t.Fatalf("unexpected MDR calculation: mdr=%d net=%d", mdr, net)
+	}
+
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	ledger, err := NewLedger("", true)
+	if err != nil {
+		t.Fatalf("NewLedger failed: %v", err)
+	}
+
+	// Phase 1 dry-run captures sub-04 (ACTIVE + OVERDUE)
+	preview, _ := ledger.PreviewIsolateOverdue(now)
+	if preview.AffectedCount < 1 || !strings.HasPrefix(preview.BatchSnapshotToken, "batch_") {
+		t.Fatalf("expected valid dry-run preview, got %+v", preview)
+	}
+	if !strings.Contains(preview.RollbackScript, "rollback-restore.rsc") {
+		t.Fatalf("expected rollback script header, got %q", preview.RollbackScript)
+	}
+
+	// Paying sub-02 via cash triggers AUTO_CASH restore; paying sub-04 invalidates batch token
+	snap := ledger.Snapshot(now)
+	var invSub02, invSub04 string
+	for _, inv := range snap.Invoices {
+		if inv.SubscriberID == "sub-02" {
+			invSub02 = inv.ID
+		}
+		if inv.SubscriberID == "sub-04" {
+			invSub04 = inv.ID
+		}
+	}
+
+	paid02, autoJob, _, err := ledger.RecordCashPayment(invSub02, "Teknisi Budi", now)
+	if err != nil {
+		t.Fatalf("RecordCashPayment(sub-02) failed: %v", err)
+	}
+	if paid02.PaymentMethod != "CASH" || autoJob == nil || autoJob.Trigger != "AUTO_CASH" {
+		t.Fatalf("expected CASH + AUTO_CASH restore, got inv=%+v job=%+v", paid02, autoJob)
+	}
+
+	// Duplicate payment guard
+	_, _, _, dupErr := ledger.RecordCashPayment(invSub02, "Teknisi Budi", now)
+	var domErr *DomainError
+	if !errors.As(dupErr, &domErr) || domErr.Code != ErrCodeDuplicatePaymentConflict {
+		t.Fatalf("expected DUPLICATE_PAYMENT_CONFLICT, got %v", dupErr)
+	}
+
+	// Pay sub-04 via cash -> invalidates preview.BatchSnapshotToken
+	_, _, afterCashSnap, err := ledger.RecordCashPayment(invSub04, "Teknisi Budi", now)
+	if err != nil {
+		t.Fatalf("RecordCashPayment(sub-04) failed: %v", err)
+	}
+	if afterCashSnap.Summary.CashUnsettledIDR != paid02.AmountIDR+450000 {
+		t.Fatalf("unexpected unsettled cash: %d", afterCashSnap.Summary.CashUnsettledIDR)
+	}
+
+	// Phase 2 with stale token must abort with STALE_BATCH_SNAPSHOT
+	_, staleErr := ledger.IsolateOverdueBatchSafe(true, preview.BatchSnapshotToken, now)
+	var staleDom *DomainError
+	if !errors.As(staleErr, &staleDom) || staleDom.Code != ErrCodeStaleBatchSnapshot {
+		t.Fatalf("expected STALE_BATCH_SNAPSHOT, got %v", staleErr)
+	}
+
+	// Idempotent technician settlement
+	settle1, err := ledger.SettleTechnicianCash("Teknisi Budi", now)
+	if err != nil || settle1.SettledCount != 2 || settle1.SettlementBatchID == nil {
+		t.Fatalf("unexpected settle1: %+v err=%v", settle1, err)
+	}
+	if settle1.Snapshot.Summary.CashUnsettledIDR != 0 {
+		t.Fatalf("expected 0 unsettled cash after settlement, got %d", settle1.Snapshot.Summary.CashUnsettledIDR)
+	}
+	settle2, err := ledger.SettleTechnicianCash("Teknisi Budi", now)
+	if err != nil || settle2.SettledCount != 0 || settle2.SettlementBatchID != nil {
+		t.Fatalf("expected idempotent 0 on second settlement, got %+v err=%v", settle2, err)
 	}
 }

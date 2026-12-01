@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -8,9 +8,9 @@ import {
   Code2,
   Copy,
   KeyRound,
-  RefreshCw,
   Send,
   ShieldAlert,
+  Square,
   Terminal,
   Zap,
 } from 'lucide-react'
@@ -23,7 +23,8 @@ import {
   type CaloQuotaSnapshot,
   type CaloRoutingTrace,
 } from '@/lib/calo-engine'
-import type { Locale } from '@/lib/i18n'
+import Link from 'next/link'
+import { localizedPath, type Locale } from '@/lib/i18n'
 
 interface CaloReplyState {
   id: string
@@ -41,24 +42,27 @@ const STORAGE_KEY = 'avatar_calo_guest_key_v1'
 export function CaloPlayground({ locale }: { locale: Locale }) {
   const isId = locale === 'id'
 
-  const [mode, setMode] = useState<CaloMode>('routing-simulator')
+  const [mode, setMode] = useState<CaloMode>('moe-preview')
   const [guestKey, setGuestKey] = useState<string>('')
   const [quota, setQuota] = useState<CaloQuotaSnapshot | null>(null)
   const [traces, setTraces] = useState<CaloRoutingTrace[]>([])
   const [selectedAlias, setSelectedAlias] = useState<CaloAliasId>('calo-kilat')
   const [prompt, setPrompt] = useState<string>(CALO_ALIASES[0].samplePromptsId[0])
   const [simulateOutage, setSimulateOutage] = useState(false)
+  const [streamMode, setStreamMode] = useState(true)
   const [reply, setReply] = useState<CaloReplyState | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [isRateLimited, setIsRateLimited] = useState(false)
   const [retryCountdown, setRetryCountdown] = useState(0)
   const [loadingInit, setLoadingInit] = useState(true)
   const [sending, setSending] = useState(false)
+  const [streaming, setStreaming] = useState(false)
   const [rotatingKey, setRotatingKey] = useState(false)
   const [bottomTab, setBottomTab] = useState<'traces' | 'integrate'>('traces')
   const [snippetLang, setSnippetLang] = useState<'curl' | 'typescript' | 'python'>('curl')
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null)
   const [origin, setOrigin] = useState('https://avatar.net.id')
+  const abortControllerRef = useRef<AbortController | null>(null)
 
   const activeAlias = useMemo(
     () => CALO_ALIASES.find((a) => a.id === selectedAlias) || CALO_ALIASES[0],
@@ -80,7 +84,7 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
         if (!res.ok) throw new Error('Failed to load CALO status.')
         const data = await res.json()
         if (cancelled) return
-        setMode(data.mode || 'routing-simulator')
+        setMode(data.mode || 'moe-preview')
         if (data.quota?.key) {
           setGuestKey(data.quota.key)
           window.localStorage.setItem(STORAGE_KEY, data.quota.key)
@@ -152,8 +156,24 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'mint-key' }),
       })
-      const data = await res.json()
-      if (data.key && data.quota) {
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        const msg =
+          typeof data?.error === 'string'
+            ? data.error
+            : data?.error?.message ||
+              (isId
+                ? 'Batas cetak kunci tamu (3 kunci/jam per IP) tercapai.'
+                : 'Guest key minting limit (3 keys/hour per IP) reached.')
+        setErrorMsg(msg)
+        if (res.status === 429) {
+          setIsRateLimited(true)
+          const retrySec = Number(data?.error?.retryAfterSeconds || 60)
+          setRetryCountdown(retrySec)
+        }
+        return
+      }
+      if (data?.key && data?.quota) {
         setGuestKey(data.key)
         window.localStorage.setItem(STORAGE_KEY, data.key)
         setQuota(data.quota)
@@ -167,27 +187,27 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
     }
   }
 
-  async function handleResetCurrentKey() {
-    if (!guestKey) return
-    setRotatingKey(true)
-    setErrorMsg(null)
-    setIsRateLimited(false)
-    setRetryCountdown(0)
+  async function refreshCaloSnapshot(activeKey: string) {
     try {
-      const res = await fetch('/api/calo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reset-key', guestKey }),
-      })
+      const url = activeKey
+        ? `/api/calo?key=${encodeURIComponent(activeKey)}`
+        : '/api/calo'
+      const res = await fetch(url, { cache: 'no-store' })
+      if (!res.ok) return
       const data = await res.json()
-      if (data.quota) {
-        setQuota(data.quota)
-      }
+      if (data.mode) setMode(data.mode)
+      if (data.quota) setQuota(data.quota)
+      if (Array.isArray(data.traces)) setTraces(data.traces)
     } catch {
-      setErrorMsg(isId ? 'Gagal mereset jatah uji.' : 'Failed to reset test quota.')
-    } finally {
-      setRotatingKey(false)
+      // Non-fatal post-stream refresh failure
     }
+  }
+
+  function handleStopStream() {
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = null
+    setStreaming(false)
+    setSending(false)
   }
 
   async function handleSendPrompt(e?: React.FormEvent) {
@@ -198,7 +218,9 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
       return
     }
 
+    abortControllerRef.current?.abort()
     setSending(true)
+    setStreaming(false)
     setErrorMsg(null)
     setIsRateLimited(false)
 
@@ -216,6 +238,126 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
           setGuestKey(minted.key)
           window.localStorage.setItem(STORAGE_KEY, minted.key)
         }
+      }
+
+      if (streamMode) {
+        const controller = new AbortController()
+        abortControllerRef.current = controller
+        const startedAt = Date.now()
+        setStreaming(true)
+
+        const res = await fetch('/api/calo/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeKey}`,
+          },
+          body: JSON.stringify({
+            model: selectedAlias,
+            messages: [{ role: 'user', content: clean }],
+            stream: true,
+            simulate_outage: simulateOutage,
+          }),
+          signal: controller.signal,
+        })
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null)
+          const errText =
+            errData?.error?.message ||
+            (typeof errData?.error === 'string' ? errData.error : null) ||
+            (isId ? 'Permintaan streaming gagal diproses.' : 'Streaming request failed.')
+          if (res.status === 429) {
+            setIsRateLimited(true)
+            const retrySec = Number(res.headers.get('Retry-After') || 30)
+            setRetryCountdown(Number.isFinite(retrySec) && retrySec > 0 ? retrySec : 30)
+          }
+          setErrorMsg(errText)
+          await refreshCaloSnapshot(activeKey)
+          return
+        }
+
+        const headerMode = (res.headers.get('X-Calo-Mode') as CaloMode) || mode
+        const headerLane =
+          res.headers.get('X-Calo-Expert-Lane') ||
+          res.headers.get('X-Calo-Upstream') ||
+          (simulateOutage ? activeAlias.moeFallbackLaneId : activeAlias.moeLaneId)
+        const headerFailover = res.headers.get('X-Calo-Failover') === 'true'
+        setMode(headerMode)
+
+        let assembled = ''
+        let chunkId = `calo-sse-${Date.now().toString(36)}`
+        setReply({
+          id: chunkId,
+          alias: selectedAlias,
+          upstreamModel: headerLane,
+          mode: headerMode,
+          failover: headerFailover,
+          latencyMs: 0,
+          content: '',
+          totalTokens: 0,
+        })
+
+        const reader = res.body?.getReader()
+        if (reader) {
+          const decoder = new TextDecoder()
+          let buffer = ''
+          let finished = false
+          while (!finished) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            const lines = buffer.split('\n')
+            buffer = lines.pop() ?? ''
+            for (const rawLine of lines) {
+              const line = rawLine.trim()
+              if (!line || !line.startsWith('data:')) continue
+              const payloadStr = line.slice(5).trim()
+              if (payloadStr === '[DONE]') {
+                finished = true
+                break
+              }
+              try {
+                const parsed = JSON.parse(payloadStr) as {
+                  id?: string
+                  choices?: Array<{ delta?: { content?: string } }>
+                }
+                if (parsed.id) chunkId = parsed.id
+                const delta = parsed.choices?.[0]?.delta?.content
+                if (typeof delta === 'string' && delta.length > 0) {
+                  assembled += delta
+                  const elapsed = Math.max(1, Date.now() - startedAt)
+                  setReply({
+                    id: chunkId,
+                    alias: selectedAlias,
+                    upstreamModel: headerLane,
+                    mode: headerMode,
+                    failover: headerFailover,
+                    latencyMs: elapsed,
+                    content: assembled,
+                    totalTokens: Math.max(1, Math.ceil((clean.length + assembled.length) / 4)),
+                  })
+                }
+              } catch {
+                // Ignore non-JSON keepalive comments
+              }
+            }
+          }
+        }
+
+        const finalElapsed = Math.max(1, Date.now() - startedAt)
+        setReply({
+          id: chunkId,
+          alias: selectedAlias,
+          upstreamModel: headerLane,
+          mode: headerMode,
+          failover: headerFailover,
+          latencyMs: finalElapsed,
+          content: assembled,
+          totalTokens: Math.max(1, Math.ceil((clean.length + assembled.length) / 4)),
+        })
+        await refreshCaloSnapshot(activeKey)
+        return
       }
 
       const res = await fetch('/api/calo', {
@@ -258,13 +400,21 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
         content: String(data.content || ''),
         totalTokens: Number(data.usage?.totalTokens) || 0,
       })
-    } catch {
-      setErrorMsg(
-        isId
-          ? 'Koneksi ke gerbang CALO terputus sementara.'
-          : 'Temporary connection drop to the CALO gateway.',
-      )
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (guestKey) {
+          void refreshCaloSnapshot(guestKey)
+        }
+      } else {
+        setErrorMsg(
+          isId
+            ? 'Koneksi ke gerbang CALO terputus sementara.'
+            : 'Temporary connection drop to the CALO gateway.',
+        )
+      }
     } finally {
+      abortControllerRef.current = null
+      setStreaming(false)
       setSending(false)
     }
   }
@@ -275,17 +425,13 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
   )
 
   const modeLabel =
-    mode === 'go-daemon'
+    mode === 'moe-live'
       ? isId
-        ? 'DAEMON GO APPS/CALO · LIVE'
-        : 'APPS/CALO GO DAEMON · LIVE'
-      : mode === 'live-gemini'
-        ? isId
-          ? 'LIVE GEMINI SERVER-SIDE'
-          : 'LIVE GEMINI SERVER-SIDE'
-        : isId
-          ? 'SIMULATOR ROUTING LOKAL (NO API KEY)'
-          : 'LOCAL ROUTING SIMULATOR (NO API KEY)'
+        ? 'PUBLIC MoE ROUTER · LIVE'
+        : 'PUBLIC MoE ROUTER · LIVE'
+      : isId
+        ? 'PUBLIC MoE ROUTER · PREVIEW'
+        : 'PUBLIC MoE ROUTER · PREVIEW'
 
   const samplePrompts = isId ? activeAlias.samplePromptsId : activeAlias.samplePromptsEn
 
@@ -349,23 +495,23 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
           <span className="mono-label">{isId ? 'KUNCI TAMU AKTIF' : 'ACTIVE GUEST KEY'}</span>
           <strong className="calo-key-value">{guestKey || 'calo-guest-…'}</strong>
           <small>
-            {mode === 'routing-simulator'
-              ? isId
-                ? 'Mode simulator transparan · isi GEMINI_API_KEY di server untuk AI live'
-                : 'Transparent simulator · set server GEMINI_API_KEY for live AI'
-              : isId
-                ? 'Langsung aktif tanpa daftar kartu kredit'
-                : 'Active immediately · zero credit card'}
+            {isId
+              ? 'Layanan model AI publik MoE · langsung aktif tanpa kartu kredit'
+              : 'Public MoE AI model service · active immediately, zero credit card'}
           </small>
         </div>
 
         <div className="calo-kpi-cell">
-          <span className="mono-label">{isId ? 'SISA JATAH MENIT (RPM)' : 'RPM REMAINING'}</span>
+          <span className="mono-label">{isId ? 'SISA JATAH MENIT (RPM / TPM)' : 'RPM & TPM REMAINING'}</span>
           <strong className={quota && quota.rpmRemaining === 0 ? 'is-merah' : undefined}>
             {quota ? `${quota.rpmRemaining} / ${quota.rpmLimit}` : '6 / 6'}
           </strong>
           <small>
-            {isId ? 'Jendela geser 60 detik · adil buat semua' : '60-second sliding window · fair for all'}
+            {quota
+              ? `TPM ${quota.tpmRemaining.toLocaleString()} / ${quota.tpmLimit.toLocaleString()} · 60s`
+              : isId
+                ? 'Jendela geser 60 detik · adil buat semua'
+                : '60-second sliding window · fair for all'}
           </small>
         </div>
 
@@ -380,13 +526,11 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
         </div>
 
         <div className="calo-kpi-cell">
-          <span className="mono-label">{isId ? 'JALUR TERAKHIR' : 'LAST ROUTE'}</span>
+          <span className="mono-label">{isId ? 'JALUR SPESIALIS TERAKHIR' : 'LAST MoE LANE'}</span>
           <strong className={reply?.failover ? 'is-merah' : undefined}>
             {reply
               ? reply.failover
-                ? isId
-                  ? 'FAILOVER OK'
-                  : 'FAILOVER OK'
+                ? 'FAILOVER OK'
                 : `${reply.latencyMs}ms`
               : isId
                 ? 'SIAP'
@@ -395,7 +539,7 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
           <small>
             {reply
               ? `${reply.alias} → ${reply.upstreamModel}`
-              : `${activeAlias.id} → ${activeAlias.primaryUpstream}`}
+              : `${activeAlias.id} → ${activeAlias.moeLaneId}`}
           </small>
         </div>
       </div>
@@ -431,9 +575,7 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
               >
                 <div className="calo-alias-top">
                   <span className="calo-alias-code">{alias.code}</span>
-                  <span className="calo-alias-lane">
-                    {alias.primaryUpstream.replace('gemini-', '')}
-                  </span>
+                  <span className="calo-alias-lane">{alias.moeLaneId}</span>
                 </div>
                 <strong className="calo-alias-id">{alias.id}</strong>
                 <span className="calo-alias-title">
@@ -454,15 +596,15 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
           <div className="calo-composer-meta">
             <div>
               <span className="mono-label">
-                {isId ? `ALIAS TERPILIH · ${activeAlias.id}` : `SELECTED ALIAS · ${activeAlias.id}`}
+                {isId ? `PERSONA MoE · ${activeAlias.id}` : `MoE PERSONA · ${activeAlias.id}`}
               </span>
               <p className="calo-composer-desc">
                 {isId ? activeAlias.descriptionId : activeAlias.descriptionEn}
               </p>
             </div>
             <div className="calo-chain-readout">
-              <span>{isId ? 'UTAMA' : 'PRIMARY'}: {activeAlias.primaryUpstream}</span>
-              <span>{isId ? 'CADANGAN' : 'FALLBACK'}: {activeAlias.fallbackUpstream}</span>
+              <span>{isId ? 'SPESIALIS' : 'SPECIALTY'}: {isId ? activeAlias.moeSpecialtyId : activeAlias.moeSpecialtyEn}</span>
+              <span>{isId ? 'JALUR MoE' : 'MoE LANE'}: {activeAlias.moeLaneId} → {activeAlias.moeFallbackLaneId}</span>
             </div>
           </div>
 
@@ -504,40 +646,72 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
           </label>
 
           <div className="calo-composer-controls">
-            <label className="calo-failover-toggle" htmlFor="calo-simulate-outage">
-              <input
-                id="calo-simulate-outage"
-                type="checkbox"
-                checked={simulateOutage}
-                onChange={(e) => setSimulateOutage(e.target.checked)}
-              />
-              <span>
-                {isId
-                  ? 'Simulasi Upstream Utama Tumbang (Uji Auto-Failover)'
-                  : 'Simulate Primary Upstream Outage (Test Auto-Failover)'}
-              </span>
-            </label>
+            <div className="calo-toggle-stack">
+              <label className="calo-failover-toggle" htmlFor="calo-stream-mode">
+                <input
+                  id="calo-stream-mode"
+                  type="checkbox"
+                  checked={streamMode}
+                  onChange={(e) => setStreamMode(e.target.checked)}
+                />
+                <span>
+                  {isId
+                    ? 'Streaming SSE Real-Time (/v1/chat/completions)'
+                    : 'Live SSE Streaming (/v1/chat/completions)'}
+                </span>
+              </label>
 
-            <button
-              type="submit"
-              className="eisp-action-btn is-primary calo-send-btn"
-              disabled={sending}
-            >
-              {sending ? (
-                <AvatarSplitSpinner size={15} label={isId ? 'Mengirim ke CALO' : 'Routing via CALO'} />
-              ) : (
-                <Send size={14} />
+              <label className="calo-failover-toggle" htmlFor="calo-simulate-outage">
+                <input
+                  id="calo-simulate-outage"
+                  type="checkbox"
+                  checked={simulateOutage}
+                  onChange={(e) => setSimulateOutage(e.target.checked)}
+                />
+                <span>
+                  {isId
+                    ? 'Simulasi Upstream Utama Tumbang (Uji Auto-Failover)'
+                    : 'Simulate Primary Upstream Outage (Test Auto-Failover)'}
+                </span>
+              </label>
+            </div>
+
+            <div className="calo-send-group">
+              {streaming && (
+                <button
+                  type="button"
+                  className="eisp-action-btn"
+                  onClick={handleStopStream}
+                >
+                  <Square size={13} />
+                  <span>{isId ? 'Hentikan' : 'Stop'}</span>
+                </button>
               )}
-              <span>
-                {sending
-                  ? isId
-                    ? 'Lagi Nyari Jalur...'
-                    : 'Routing...'
-                  : isId
-                    ? `Kirim lewat ${activeAlias.id}`
-                    : `Send via ${activeAlias.id}`}
-              </span>
-            </button>
+              <button
+                type="submit"
+                className="eisp-action-btn is-primary calo-send-btn"
+                disabled={sending}
+              >
+                {sending ? (
+                  <AvatarSplitSpinner size={15} label={isId ? 'Mengirim ke CALO' : 'Routing via CALO'} />
+                ) : (
+                  <Send size={14} />
+                )}
+                <span>
+                  {sending
+                    ? streaming
+                      ? isId
+                        ? 'Streaming Token...'
+                        : 'Streaming...'
+                      : isId
+                        ? 'Lagi Nyari Jalur...'
+                        : 'Routing...'
+                    : isId
+                      ? `Kirim lewat ${activeAlias.id}`
+                      : `Send via ${activeAlias.id}`}
+                </span>
+              </button>
+            </div>
           </div>
 
           {errorMsg && (
@@ -564,15 +738,6 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
                     <KeyRound size={12} />
                     <span>{isId ? 'Cetak Kunci Tamu Baru' : 'Mint Fresh Key'}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="eisp-mini-btn"
-                    onClick={handleResetCurrentKey}
-                    disabled={rotatingKey}
-                  >
-                    <RefreshCw size={12} />
-                    <span>{isId ? 'Reset Jatah Uji' : 'Reset Test Quota'}</span>
-                  </button>
                 </div>
               )}
             </div>
@@ -596,17 +761,17 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
             )}
           </div>
 
-          {sending ? (
+          {sending && (!reply || !reply.content) ? (
             <div className="calo-output-loading">
               <AvatarSplitSpinner size={24} label={isId ? 'CALO sedang merutekan prompt' : 'CALO routing prompt'} />
               <p>
                 {simulateOutage
                   ? isId
-                    ? `Jalur utama ${activeAlias.primaryUpstream} dilewati → membanting setir ke ${activeAlias.fallbackUpstream}...`
-                    : `Bypassing ${activeAlias.primaryUpstream} → rerouting to ${activeAlias.fallbackUpstream}...`
+                    ? `Jalur spesialis ${activeAlias.moeLaneId} dilewati → membanting setir ke ${activeAlias.moeFallbackLaneId}...`
+                    : `Bypassing ${activeAlias.moeLaneId} → rerouting to ${activeAlias.moeFallbackLaneId}...`
                   : isId
-                    ? `Menyambungkan ${activeAlias.id} ke ${activeAlias.primaryUpstream}...`
-                    : `Routing ${activeAlias.id} toward ${activeAlias.primaryUpstream}...`}
+                    ? `Menyambungkan ${activeAlias.id} ke jalur spesialis ${activeAlias.moeLaneId}...`
+                    : `Routing ${activeAlias.id} toward MoE lane ${activeAlias.moeLaneId}...`}
               </p>
             </div>
           ) : reply ? (
@@ -616,16 +781,17 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
                   <b>ALIAS:</b> {reply.alias}
                 </span>
                 <span>
-                  <b>UPSTREAM:</b> {reply.upstreamModel}
+                  <b>{isId ? 'JALUR MoE' : 'MoE LANE'}:</b> {reply.upstreamModel}
                 </span>
                 <span className={reply.failover ? 'is-failover' : undefined}>
                   <b>FAILOVER:</b> {reply.failover ? (isId ? 'YA (CADANGAN)' : 'YES (FALLBACK)') : isId ? 'TIDAK' : 'NO'}
                 </span>
                 <span>
                   <b>{isId ? 'LATENSI' : 'LATENCY'}:</b> {reply.latencyMs}ms · ~{reply.totalTokens} tok
+                  {streaming ? ' · SSE' : ''}
                 </span>
               </div>
-              <pre className="calo-output-text">{reply.content}</pre>
+              <pre className="calo-output-text" data-testid="calo-output-text">{reply.content}</pre>
             </>
           ) : (
             <div className="calo-output-empty">
@@ -684,11 +850,11 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
                     <tr>
                       <th>ID</th>
                       <th>ALIAS</th>
-                      <th>UPSTREAM</th>
-                      <th>{isId ? 'STATUS' : 'STATUS'}</th>
+                      <th>{isId ? 'JALUR MoE' : 'MoE LANE'}</th>
+                      <th>STATUS</th>
                       <th>{isId ? 'FAILOVER' : 'FAILOVER'}</th>
                       <th className="is-num">{isId ? 'LATENSI' : 'LATENCY'}</th>
-                      <th>{isId ? 'PROMPT' : 'PROMPT'}</th>
+                      <th>{isId ? 'PRIVASI / TOKEN' : 'PRIVACY / TOKENS'}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -776,10 +942,13 @@ export function CaloPlayground({ locale }: { locale: Locale }) {
       <div className="eisp-cli-footer">
         <span>
           {isId
-            ? 'MODUL GO MANDIRI (APPS/CALO · NOL DEPENDENSI EKSTERNAL):'
-            : 'STANDALONE GO MODULE (APPS/CALO · ZERO EXTERNAL DEPS):'}
+            ? 'ARSITEKTUR CALO: LAYANAN MODEL AI PUBLIK (MoE) · TANPA INSTAL APLIKASI LOKAL'
+            : 'CALO ARCHITECTURE: HOSTED PUBLIC MoE AI SERVICE · NO LOCAL APP REQUIRED'}
         </span>
-        <code>cd apps/calo &amp;&amp; go run ./cmd/calo serve</code>
+        <Link href={localizedPath(locale, 'about#ecosystem')} className="text-link">
+          {isId ? 'Baca peta MoE di Tentang AVATAR' : 'Read MoE map in About AVATAR'}
+          <ArrowUpRight size={14} />
+        </Link>
       </div>
     </section>
   )

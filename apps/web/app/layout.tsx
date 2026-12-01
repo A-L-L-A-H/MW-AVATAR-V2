@@ -72,7 +72,7 @@ const structuredData = {
       url: 'https://avatar.net.id',
       email: 'hello@avatar.net.id',
       description:
-        'Independent systems workshop building networks, private servers, custom software, automation, and RADAR MikroTik network analytics.',
+        'Independent systems workshop from 06°S building networks, private servers, custom software, automation, RADAR, E-ISP portable billing, and CALO public MoE AI.',
     },
     {
       '@type': 'SoftwareApplication',
@@ -87,6 +87,21 @@ const structuredData = {
         priceCurrency: 'USD',
       },
     },
+    {
+      '@type': 'SoftwareApplication',
+      name: 'E-ISP by AVATAR',
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Linux, macOS, Windows',
+      description:
+        'Portable ISP billing and EMVCo QRIS auto-restore ledger built directly on top of RADAR.',
+    },
+    {
+      '@type': 'WebApplication',
+      name: 'CALO by AVATAR',
+      applicationCategory: 'DeveloperApplication',
+      description:
+        'Hosted public Mixture-of-Experts (MoE) AI router with OpenAI-compatible API and specialist personas.',
+    },
   ],
 }
 
@@ -99,9 +114,10 @@ export default async function RootLayout({
   const locale = requestHeaders.get('x-app-locale') === 'id' ? 'id' : 'en'
   const theme = cookieStore.get('avatar_theme')?.value === 'dark' ? 'dark' : 'light'
   const fontClasses = `${barlowCondensed.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`
+  const htmlClass = theme === 'dark' ? `${fontClasses} dark` : fontClasses
 
   return (
-    <html lang={locale} data-theme={theme} data-scroll-behavior="smooth" className={fontClasses}>
+    <html lang={locale} data-theme={theme} data-scroll-behavior="smooth" className={htmlClass}>
       <body className="antialiased">
         <script
           type="application/ld+json"

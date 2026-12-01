@@ -53,3 +53,11 @@ export class SlidingWindowRateLimiter {
 }
 
 export const inquiryIntakeRateLimiter = new SlidingWindowRateLimiter(6, 10 * 60 * 1000)
+export const radarWriteRateLimiter = new SlidingWindowRateLimiter(30, 60 * 1000)
+export const eispWriteRateLimiter = new SlidingWindowRateLimiter(45, 60 * 1000)
+
+export function getRequestClientKey(headers: Pick<Headers, 'get'>): string {
+  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  const realIp = headers.get('x-real-ip')?.trim()
+  return forwarded || realIp || 'local-workshop'
+}

@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  Banknote,
   Check,
   Copy,
   Download,
+  Eye,
   Play,
   QrCode,
   RefreshCw,
@@ -13,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  Wallet,
   Wifi,
   X,
 } from 'lucide-react'
@@ -22,6 +25,7 @@ import {
   buildWhatsAppBillingMessage,
   EISP_PRESET_LABELS,
   formatIdr,
+  type EispBatchIsolirPreview,
   type EispExecutionJob,
   type EispInvoice,
   type EispPresetId,
@@ -35,15 +39,45 @@ type StatusFilter = 'ALL' | 'OVERDUE' | 'UNPAID' | 'PAID' | 'ISOLATED'
 
 interface EispApiResponse {
   source?: string
+  code?: string
   snapshot?: EispSnapshot
   session?: EispQrisSession
+  invoice?: EispInvoice
+  preview?: EispBatchIsolirPreview
   autoRestoreJob?: EispExecutionJob | null
   addedCount?: number
   createdCount?: number
+  settledCount?: number
+  settledAmountIdr?: number
   count?: number
   executedCount?: number
   script?: string
-  error?: string
+  error?: string | { code?: string; message?: string }
+}
+
+function getEispSandboxHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...extra }
+  if (typeof window !== 'undefined') {
+    try {
+      let sid = window.sessionStorage.getItem('avatar_eisp_sandbox_sid')
+      if (!sid) {
+        sid = `eisp_${Math.random().toString(36).slice(2, 12)}_${Date.now().toString(36)}`
+        window.sessionStorage.setItem('avatar_eisp_sandbox_sid', sid)
+      }
+      headers['X-Avatar-Sandbox-Session'] = sid
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  return headers
+}
+
+function readEispError(err: EispApiResponse['error'], fallback: string): string {
+  if (typeof err === 'string' && err.trim()) return err
+  if (err && typeof err === 'object' && typeof err.message === 'string' && err.message.trim()) {
+    return err.message
+  }
+  return fallback
 }
 
 function QrisMatrixSvg({ payload }: { payload: string }) {
@@ -89,10 +123,23 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
   const [lastAutoJob, setLastAutoJob] = useState<EispExecutionJob | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
+  // Cash collection & technician settlement state
+  const [cashTargetInvoice, setCashTargetInvoice] = useState<EispInvoice | null>(null)
+  const [cashCollectorName, setCashCollectorName] = useState('Teknisi Budi')
+  const [settlingTechName, setSettlingTechName] = useState('Teknisi Budi')
+
+  // 2-Phase Safe Isolir Dry-Run state
+  const [isolirPreview, setIsolirPreview] = useState<EispBatchIsolirPreview | null>(null)
+  const [previewStale, setPreviewStale] = useState(false)
+  const [previewScriptTab, setPreviewScriptTab] = useState<'forward' | 'rollback'>('forward')
+
   const fetchSnapshot = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/eisp', { cache: 'no-store' })
+      const res = await fetch('/api/eisp', {
+        cache: 'no-store',
+        headers: getEispSandboxHeaders(),
+      })
       const data = (await res.json()) as EispApiResponse
       if (data.snapshot) {
         setSnapshot(data.snapshot)
@@ -118,18 +165,20 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
     actionKey: string,
     body: Record<string, unknown>,
     onSuccess?: (data: EispApiResponse) => void,
+    onError?: (data: EispApiResponse, status: number) => void,
   ) {
     setBusyAction(actionKey)
     setNotice(null)
     try {
       const res = await fetch('/api/eisp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getEispSandboxHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(body),
       })
       const data = (await res.json()) as EispApiResponse
       if (!res.ok || data.error) {
-        setNotice({ tone: 'err', text: data.error || 'Action failed.' })
+        onError?.(data, res.status)
+        setNotice({ tone: 'err', text: readEispError(data.error, 'Action failed.') })
         return
       }
       if (data.snapshot) {
@@ -163,6 +212,9 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
   async function handleSwitchPreset(preset: EispPresetId) {
     setActiveQris(null)
     setLastAutoJob(null)
+    setCashTargetInvoice(null)
+    setIsolirPreview(null)
+    setPreviewStale(false)
     await callEisp(`preset-${preset}`, { action: 'preset', preset }, () => {
       setNotice({
         tone: 'ok',
@@ -285,21 +337,131 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
     )
   }
 
-  async function handleIsolateOverdue(executeNow: boolean) {
-    await callEisp('iso-overdue', { action: 'isolate-overdue', executeNow }, (data) => {
-      const count = data.count ?? 0
+  async function handleRecordCashPayment(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!cashTargetInvoice) return
+    const collector = cashCollectorName.trim()
+    if (!collector) {
       setNotice({
-        tone: count > 0 ? 'warn' : 'ok',
-        text:
-          count > 0
-            ? isId
-              ? `${count} akun menunggak masuk ke antrean isolir (${executeNow ? 'langsung dieksekusi' : 'siap dijalankan kapan saja'}).`
-              : `${count} overdue account(s) queued for isolation (${executeNow ? 'executed now' : 'ready to run anytime'}).`
-            : isId
-              ? 'Tidak ada akun aktif yang menunggak saat ini.'
-              : 'No active overdue subscribers need isolation right now.',
+        tone: 'warn',
+        text: isId
+          ? 'Isi nama teknisi / kolektor tunai terlebih dahulu.'
+          : 'Enter the technician / cash collector name first.',
       })
+      return
+    }
+    const target = cashTargetInvoice
+    await callEisp(
+      `cash-${target.id}`,
+      { action: 'record-cash-payment', invoiceId: target.id, collectedBy: collector },
+      (data) => {
+        setCashTargetInvoice(null)
+        setSettlingTechName(collector)
+        if (data.autoRestoreJob) {
+          setLastAutoJob(data.autoRestoreJob)
+          setNotice({
+            tone: 'ok',
+            text: isId
+              ? `TUNAI LUNAS (${collector})! AUTO_CASH membuka kembali jalur ${data.autoRestoreJob.username} di ${data.autoRestoreJob.routerName}.`
+              : `CASH PAID (${collector})! AUTO_CASH restored ${data.autoRestoreJob.username} on ${data.autoRestoreJob.routerName}.`,
+          })
+        } else {
+          setNotice({
+            tone: 'ok',
+            text: isId
+              ? `Pembayaran tunai ${target.subscriber} (${formatIdr(target.amountIdr)}) dicatat oleh ${collector}.`
+              : `Recorded cash payment for ${target.subscriber} (${formatIdr(target.amountIdr)}) by ${collector}.`,
+          })
+        }
+      },
+      (data) => {
+        if (data.code === 'DUPLICATE_PAYMENT_CONFLICT') {
+          setCashTargetInvoice(null)
+        }
+      },
+    )
+  }
+
+  async function handleSettleTechnicianCash(e?: React.FormEvent<HTMLFormElement>) {
+    if (e) e.preventDefault()
+    const tech = settlingTechName.trim()
+    if (!tech) {
+      setNotice({
+        tone: 'warn',
+        text: isId
+          ? 'Masukkan nama teknisi yang menyetorkan kas tunai.'
+          : 'Enter the technician name settling cash.',
+      })
+      return
+    }
+    await callEisp(
+      'settle-cash',
+      { action: 'settle-technician-cash', technicianName: tech },
+      (data) => {
+        const count = data.settledCount ?? 0
+        const amount = data.settledAmountIdr ?? 0
+        setNotice({
+          tone: count > 0 ? 'ok' : 'warn',
+          text:
+            count > 0
+              ? isId
+                ? `Setoran kas ${tech} diterima: ${count} tagihan (${formatIdr(amount)}) resmi masuk kas pusat.`
+                : `Settled ${count} cash receipt(s) from ${tech} (${formatIdr(amount)}) into main ledger.`
+              : isId
+                ? `Tidak ada kas tunai tertunda atas nama "${tech}".`
+                : `No unsettled cash receipts found under "${tech}".`,
+        })
+      },
+    )
+  }
+
+  async function handlePreviewIsolateOverdue() {
+    setPreviewStale(false)
+    await callEisp('preview-iso', { action: 'preview-isolate-overdue' }, (data) => {
+      if (data.preview) {
+        setIsolirPreview(data.preview)
+        setPreviewScriptTab('forward')
+        setNotice({
+          tone: data.preview.affectedCount > 0 ? 'warn' : 'ok',
+          text:
+            data.preview.affectedCount > 0
+              ? isId
+                ? `Dry-Run siap: ${data.preview.affectedCount} akun menunggak akan diisolir. Periksa skrip & rollback sebelum konfirmasi.`
+                : `Dry-run ready: ${data.preview.affectedCount} overdue subscriber(s) staged. Review scripts & rollback before confirming.`
+              : isId
+                ? 'Dry-Run bersih: tidak ada pelanggan aktif yang menunggak saat ini.'
+                : 'Dry-run clear: no active overdue subscribers right now.',
+        })
+      }
     })
+  }
+
+  async function handleIsolateOverdue(executeNow: boolean, confirmBatchToken?: string) {
+    await callEisp(
+      executeNow ? 'iso-overdue-now' : 'iso-overdue',
+      { action: 'isolate-overdue', executeNow, confirmBatchToken },
+      (data) => {
+        const count = data.count ?? 0
+        setIsolirPreview(null)
+        setPreviewStale(false)
+        setNotice({
+          tone: count > 0 ? 'warn' : 'ok',
+          text:
+            count > 0
+              ? isId
+                ? `${count} akun menunggak dikonfirmasi & ${executeNow ? 'langsung dieksekusi ke router' : 'masuk antrean eksekusi portabel'}.`
+                : `${count} overdue account(s) confirmed & ${executeNow ? 'executed immediately' : 'queued for portable execution'}.`
+              : isId
+                ? 'Tidak ada akun aktif yang menunggak saat ini.'
+                : 'No active overdue subscribers need isolation right now.',
+        })
+      },
+      (data, status) => {
+        if (status === 409 || data.code === 'STALE_BATCH_SNAPSHOT') {
+          setPreviewStale(true)
+        }
+      },
+    )
   }
 
   async function handleRunQueue() {
@@ -322,7 +484,10 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
   async function handleExportScript(download: boolean) {
     setBusyAction('export-script')
     try {
-      const res = await fetch('/api/eisp?export=script', { cache: 'no-store' })
+      const res = await fetch('/api/eisp?export=script', {
+        cache: 'no-store',
+        headers: getEispSandboxHeaders(),
+      })
       const data = (await res.json()) as EispApiResponse
       const script = data.script || ''
       if (!script) return
@@ -499,7 +664,11 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
               <span className="eisp-kpi-label">{isId ? 'KAS MASUK (LUNAS)' : 'COLLECTED (PAID)'}</span>
               <strong className="eisp-kpi-value is-ok">{formatIdr(snapshot.summary.collectedIdr)}</strong>
               <span className="eisp-kpi-meta">
-                {isId ? `Periode ${snapshot.period}` : `Cycle ${snapshot.period}`}
+                {isId ? 'Net' : 'Net'} {formatIdr(snapshot.summary.netCollectedIdr)} · MDR{' '}
+                {formatIdr(snapshot.summary.totalMdrFeeIdr)}
+                {snapshot.summary.cashUnsettledIdr > 0
+                  ? ` · ${isId ? 'Tunai Teknisi' : 'Tech Cash'} ${formatIdr(snapshot.summary.cashUnsettledIdr)}`
+                  : ''}
               </span>
             </div>
 
@@ -616,6 +785,83 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
                 </div>
               </div>
 
+              {snapshot.summary.cashUnsettledIdr > 0 && (
+                <form className="eisp-inline-bar is-settle" onSubmit={(e) => void handleSettleTechnicianCash(e)}>
+                  <div className="eisp-inline-bar-info">
+                    <Wallet size={15} aria-hidden="true" />
+                    <span>
+                      {isId
+                        ? `Kas tunai di teknisi belum disetor: ${formatIdr(snapshot.summary.cashUnsettledIdr)}`
+                        : `Unsettled technician cash on hand: ${formatIdr(snapshot.summary.cashUnsettledIdr)}`}
+                    </span>
+                  </div>
+                  <div className="eisp-inline-bar-controls">
+                    <input
+                      type="text"
+                      value={settlingTechName}
+                      onChange={(e) => setSettlingTechName(e.target.value)}
+                      placeholder={isId ? 'Nama teknisi' : 'Technician name'}
+                      aria-label={isId ? 'Nama teknisi penyetor kas' : 'Settling technician name'}
+                    />
+                    <button
+                      type="submit"
+                      className="eisp-mini-btn is-merah"
+                      disabled={busyAction !== null}
+                    >
+                      {busyAction === 'settle-cash' ? <AvatarSplitSpinner size={12} /> : <Check size={12} />}
+                      <span>{isId ? 'Setor Kas Teknisi' : 'Settle Tech Cash'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {cashTargetInvoice && (
+                <form
+                  className="eisp-inline-bar is-cash"
+                  onSubmit={(e) => void handleRecordCashPayment(e)}
+                  data-testid="eisp-cash-bar"
+                >
+                  <div className="eisp-inline-bar-info">
+                    <Banknote size={15} aria-hidden="true" />
+                    <span>
+                      {isId
+                        ? `Catat Tunai · ${cashTargetInvoice.subscriber} (${formatIdr(cashTargetInvoice.amountIdr)}, MDR Rp 0)`
+                        : `Record Cash · ${cashTargetInvoice.subscriber} (${formatIdr(cashTargetInvoice.amountIdr)}, IDR 0 MDR)`}
+                    </span>
+                  </div>
+                  <div className="eisp-inline-bar-controls">
+                    <input
+                      type="text"
+                      value={cashCollectorName}
+                      onChange={(e) => setCashCollectorName(e.target.value)}
+                      placeholder={isId ? 'Nama teknisi / kasir' : 'Technician / cashier name'}
+                      aria-label={isId ? 'Nama kolektor tunai' : 'Cash collector name'}
+                      required
+                    />
+                    <button
+                      type="submit"
+                      className="eisp-mini-btn is-merah"
+                      disabled={busyAction !== null}
+                    >
+                      {busyAction === `cash-${cashTargetInvoice.id}` ? (
+                        <AvatarSplitSpinner size={12} />
+                      ) : (
+                        <Check size={12} />
+                      )}
+                      <span>{isId ? 'Konfirmasi Tunai' : 'Confirm Cash'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="eisp-mini-btn"
+                      onClick={() => setCashTargetInvoice(null)}
+                    >
+                      <X size={12} />
+                      <span>{isId ? 'Batal' : 'Cancel'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {filteredInvoices.length === 0 ? (
                 <div className="eisp-empty-box">
                   <p>{isId ? 'Tidak ada tagihan yang cocok dengan filter ini.' : 'No invoices match your active filters.'}</p>
@@ -659,6 +905,9 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
                               <div className="eisp-cell-title">{inv.routerName}</div>
                               <div className="eisp-cell-sub">
                                 {sub?.planName || 'Standard'} · {isId ? `Tempo ${inv.dueDate}` : `Due ${inv.dueDate}`}
+                                {inv.status === 'PAID' && inv.paymentMethod
+                                  ? ` · ${inv.paymentMethod}${inv.collectedBy ? ` (${inv.collectedBy})` : ''}`
+                                  : ''}
                               </div>
                             </td>
                             <td className="is-num eisp-mono-strong">{formatIdr(inv.amountIdr)}</td>
@@ -689,19 +938,30 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
                             <td className="is-right">
                               <div className="eisp-row-actions">
                                 {inv.status !== 'PAID' && (
-                                  <button
-                                    type="button"
-                                    className="eisp-mini-btn is-merah"
-                                    onClick={() => void handleOpenQris(inv)}
-                                    disabled={busyAction !== null}
-                                  >
-                                    {busyAction === `qris-${inv.id}` ? (
-                                      <AvatarSplitSpinner size={12} />
-                                    ) : (
-                                      <QrCode size={13} />
-                                    )}
-                                    <span>{isId ? 'Bayar QRIS' : 'Pay QRIS'}</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="eisp-mini-btn is-merah"
+                                      onClick={() => void handleOpenQris(inv)}
+                                      disabled={busyAction !== null}
+                                    >
+                                      {busyAction === `qris-${inv.id}` ? (
+                                        <AvatarSplitSpinner size={12} />
+                                      ) : (
+                                        <QrCode size={13} />
+                                      )}
+                                      <span>{isId ? 'Bayar QRIS' : 'Pay QRIS'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="eisp-mini-btn"
+                                      onClick={() => setCashTargetInvoice(inv)}
+                                      disabled={busyAction !== null}
+                                    >
+                                      <Banknote size={13} />
+                                      <span>{isId ? 'Bayar Tunai' : 'Pay Cash'}</span>
+                                    </button>
+                                  </>
                                 )}
                                 {sub && (
                                   <button
@@ -996,11 +1256,13 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
                   <button
                     type="button"
                     className="eisp-action-btn is-primary"
-                    onClick={() => void handleIsolateOverdue(false)}
+                    onClick={() => void handlePreviewIsolateOverdue()}
                     disabled={busyAction !== null}
                   >
-                    {busyAction === 'iso-overdue' ? <AvatarSplitSpinner size={14} /> : <ShieldAlert size={14} />}
-                    <span>{isId ? 'Antrekan Isolir Semua Menunggak' : 'Queue All Overdue Isolations'}</span>
+                    {busyAction === 'preview-iso' ? <AvatarSplitSpinner size={14} /> : <Eye size={14} />}
+                    <span>
+                      {isId ? 'Pratinjau Isolir Menunggak (Dry-Run)' : 'Preview Overdue Isolation (Dry-Run)'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1038,6 +1300,157 @@ export function EispWorkbench({ locale }: { locale: Locale }) {
                   </button>
                 </div>
               </div>
+
+              {isolirPreview && (
+                <div className="eisp-dryrun-box" data-testid="eisp-dryrun-panel">
+                  <div className="eisp-dryrun-head">
+                    <div>
+                      <span className="mono-label">
+                        {isId ? 'FASE 1 · PRATINJAU AMAN (2-PHASE DRY-RUN)' : 'PHASE 1 · SAFE 2-PHASE DRY-RUN'}
+                      </span>
+                      <h4>
+                        {isId
+                          ? `${isolirPreview.affectedCount} pelanggan menunggak siap diisolir`
+                          : `${isolirPreview.affectedCount} overdue subscriber(s) staged for isolation`}
+                      </h4>
+                    </div>
+                    <div className="eisp-dryrun-token">
+                      <span className="mono-label">BATCH SNAPSHOT TOKEN</span>
+                      <code>{isolirPreview.batchSnapshotToken}</code>
+                    </div>
+                  </div>
+
+                  {previewStale && (
+                    <div className="eisp-notice is-warn" role="alert">
+                      <span>
+                        {isId
+                          ? 'Snapshot batch sudah usang karena ada pelanggan yang baru membayar. Muat ulang pratinjau agar tidak salah isolir.'
+                          : 'Batch snapshot is stale because billing state changed. Refresh dry-run preview before confirming.'}
+                      </span>
+                      <button
+                        type="button"
+                        className="eisp-mini-btn is-merah"
+                        onClick={() => void handlePreviewIsolateOverdue()}
+                      >
+                        <RefreshCw size={12} />
+                        <span>{isId ? 'Muat Ulang Pratinjau' : 'Refresh Dry-Run'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {isolirPreview.affectedSubscribers.length > 0 && (
+                    <>
+                      <div className="eisp-dryrun-targets">
+                        {isolirPreview.affectedSubscribers.map((target) => (
+                          <div key={target.subscriberId} className="eisp-pending-row">
+                            <span>
+                              <strong>{target.name}</strong> ({target.username}) · {target.routerName} ·{' '}
+                              {target.accessType.toUpperCase()}
+                            </span>
+                            <span className="eisp-mono-strong">{formatIdr(target.overdueAmountIdr)}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="eisp-dryrun-script-bar">
+                        <div className="eisp-filter-group">
+                          <button
+                            type="button"
+                            className={`eisp-mini-btn ${previewScriptTab === 'forward' ? 'is-merah' : ''}`}
+                            onClick={() => setPreviewScriptTab('forward')}
+                          >
+                            <span>{isId ? 'Skrip Isolir (Forward)' : 'Forward RouterOS v7 Script'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`eisp-mini-btn ${previewScriptTab === 'rollback' ? 'is-merah' : ''}`}
+                            onClick={() => setPreviewScriptTab('rollback')}
+                          >
+                            <span>{isId ? 'Skrip Rollback (Buka Kembali)' : 'Rollback Script (Restore)'}</span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="eisp-mini-btn"
+                          onClick={() =>
+                            void copyText(
+                              `dryrun-${previewScriptTab}`,
+                              previewScriptTab === 'forward'
+                                ? isolirPreview.forwardScript
+                                : isolirPreview.rollbackScript,
+                            )
+                          }
+                        >
+                          {copiedKey === `dryrun-${previewScriptTab}` ? <Check size={12} /> : <Copy size={12} />}
+                          <span>
+                            {copiedKey === `dryrun-${previewScriptTab}`
+                              ? isId
+                                ? 'Disalin'
+                                : 'Copied'
+                              : isId
+                                ? 'Salin Skrip'
+                                : 'Copy Script'}
+                          </span>
+                        </button>
+                      </div>
+
+                      <pre className="eisp-code-inline eisp-dryrun-pre">
+                        {previewScriptTab === 'forward'
+                          ? isolirPreview.forwardScript
+                          : isolirPreview.rollbackScript}
+                      </pre>
+
+                      <div className="eisp-dryrun-actions">
+                        <button
+                          type="button"
+                          className="eisp-action-btn is-primary"
+                          onClick={() =>
+                            void handleIsolateOverdue(false, isolirPreview.batchSnapshotToken)
+                          }
+                          disabled={busyAction !== null}
+                        >
+                          {busyAction === 'iso-overdue' ? (
+                            <AvatarSplitSpinner size={14} />
+                          ) : (
+                            <ShieldAlert size={14} />
+                          )}
+                          <span>
+                            {isId ? 'Konfirmasi & Antrekan Isolir' : 'Confirm & Queue Isolation'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="eisp-action-btn"
+                          onClick={() =>
+                            void handleIsolateOverdue(true, isolirPreview.batchSnapshotToken)
+                          }
+                          disabled={busyAction !== null}
+                        >
+                          {busyAction === 'iso-overdue-now' ? (
+                            <AvatarSplitSpinner size={14} />
+                          ) : (
+                            <Play size={14} />
+                          )}
+                          <span>
+                            {isId ? 'Konfirmasi & Eksekusi Langsung' : 'Confirm & Execute Now'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="eisp-action-btn"
+                          onClick={() => {
+                            setIsolirPreview(null)
+                            setPreviewStale(false)
+                          }}
+                        >
+                          <X size={14} />
+                          <span>{isId ? 'Tutup Pratinjau' : 'Cancel'}</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               {snapshot.jobs.length === 0 ? (
                 <div className="eisp-empty-box">

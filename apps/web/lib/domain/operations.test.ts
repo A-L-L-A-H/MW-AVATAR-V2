@@ -4,11 +4,11 @@ import {
   computeProjectProgress,
   filterInquiries,
   filterProjects,
+  InMemoryOperationsAdapter,
   isValidEntityId,
   mapTopicToDiscipline,
   validatePublicInquiryInput,
-} from './operations'
-import { InMemoryOperationsAdapter } from '../repositories/memory-adapter'
+} from '../../../../packages/db/src/index'
 import { SlidingWindowRateLimiter } from '../security/rate-limit'
 
 const TEST_ACTOR = {

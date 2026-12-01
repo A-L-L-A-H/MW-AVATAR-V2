@@ -1,7 +1,9 @@
 import type { Metadata } from 'next'
+import Image from 'next/image'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowUpRight } from 'lucide-react'
+import { AvatarSectionKicker } from '@avatar/ui'
 import { KineticPrincipleRibbon, LivingHeroHeadline } from '@/components/brand/avatar-motion'
 import { RadarSchematic, SplitAMonolith, WorkshopPlate } from '@/components/brand/split-a-graphics'
 import { locales, localizedPath, messages, type Locale } from '@/lib/i18n'
@@ -15,7 +17,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     ? 'Warung oprek independen dari 06°S. Jaringan, server sendiri, app, otomasi, dan kasus nyeleneh lainnya — santai di gaya, bersih di niat.'
     : 'Independent workshop from 06°S. Networks, private servers, custom software, automation, and odd jobs — cheeky in style, clean hands in the work.'
   return {
-    title: { default: title, template: '%s | AVATAR' }, description,
+    title: { absolute: title }, description,
     alternates: { canonical: `/${locale}`, languages: { en: '/en', id: '/id', 'x-default': '/en' } },
     openGraph: { title, description, url: `/${locale}`, locale: locale === 'id' ? 'id_ID' : 'en_US', alternateLocale: locale === 'id' ? ['en_US'] : ['id_ID'], siteName: 'AVATAR', type: 'website' },
     twitter: { card: 'summary', title, description },
@@ -30,7 +32,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   const serviceRoutes = ['services/connect', 'services/host', 'services/build', 'services/run']
 
   return (
-    <main>
+    <main id="main-content">
       <section className={locale === 'id' ? 'hero hero-id' : 'hero'}>
         <div className="hero-meta">
           <span>{t.eyebrow}</span>
@@ -59,15 +61,12 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       />
 
       <section className="manifesto section-pad">
-        <div className="section-kicker">
-          <span>{t.manifestoKicker}</span>
-          <span>NO. 001—004</span>
-        </div>
+        <AvatarSectionKicker left={t.manifestoKicker} right="NO. 001—004" />
         <div className="manifesto-grid">
           <h2>
             {t.manifesto[0]}<br />
             {t.manifesto[1]}<br />
-            <em>{t.manifesto[2]}</em><span className="orange-dot">.</span>
+            <em>{t.manifesto[2]}</em><span className="merah-dot">.</span>
           </h2>
           <div className="manifesto-copy">
             <p>{t.manifestoCopy[0]}</p>
@@ -83,10 +82,10 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       </section>
 
       <section className="services-section section-pad">
-        <div className="section-kicker">
-          <span>{t.serviceKicker}</span>
-          <span>{locale === 'id' ? 'MAU DIBIKIN? DIBENERIN? ATAU DIBIKIN WARAS?' : 'NEED IT BUILT? FIXED? MADE SANE?'}</span>
-        </div>
+        <AvatarSectionKicker
+          left={t.serviceKicker}
+          right={locale === 'id' ? 'MAU DIBIKIN? DIBENERIN? ATAU DIBIKIN WARAS?' : 'NEED IT BUILT? FIXED? MADE SANE?'}
+        />
         <div className="services-heading">
           <h2>{t.serviceTitle[0]}<br /><span>{t.serviceTitle[1]}</span></h2>
           <p>{t.serviceIntro}</p>
@@ -110,10 +109,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       </section>
 
       <section className="product-section section-pad">
-        <div className="section-kicker">
-          <span>{t.productKicker}</span>
-          <span>FILE 001</span>
-        </div>
+        <AvatarSectionKicker left={t.productKicker} right="FILE 001" />
         <div className="product-layout">
           <div className="product-copy">
             <p className="mono-label">{t.productEyebrow}</p>
@@ -132,6 +128,16 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
         </div>
         <div className="home-companions-grid">
           <div className="home-eisp-companion">
+            <div className="home-companion-art">
+              <Image
+                src="/brand/pack/art-eisp-billing-4x3.png"
+                alt={locale === 'id' ? 'Ilustrasi risograph E-ISP Billing Portabel di atas RADAR' : 'E-ISP Portable ISP Billing risograph artwork'}
+                width={640}
+                height={480}
+                referrerPolicy="no-referrer"
+              />
+              <span className="home-companion-plate">PLATE 002 · E-ISP × RADAR</span>
+            </div>
             <div className="home-eisp-companion-copy">
               <span className="mono-label is-merah">
                 {locale === 'id' ? 'FILE 002 · MANDIRI · BUTUH RADAR' : 'FILE 002 · STANDALONE · REQUIRES RADAR'}
@@ -158,19 +164,29 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
 
           <div className="home-eisp-companion">
+            <div className="home-companion-art">
+              <Image
+                src="/brand/pack/art-calo-moe-switchboard-4x3.png"
+                alt={locale === 'id' ? 'Ilustrasi risograph AVATAR CALO Switchboard MoE' : 'AVATAR CALO MoE switchboard risograph artwork'}
+                width={640}
+                height={480}
+                referrerPolicy="no-referrer"
+              />
+              <span className="home-companion-plate">PLATE 003 · CALO MoE</span>
+            </div>
             <div className="home-eisp-companion-copy">
               <span className="mono-label is-merah">
-                {locale === 'id' ? 'FILE 003 · GERBANG AI PUBLIK GRATIS' : 'FILE 003 · FREE PUBLIC AI GATEWAY'}
+                {locale === 'id' ? 'FILE 003 · LAYANAN AI PUBLIK MoE' : 'FILE 003 · PUBLIC MoE AI SERVICE'}
               </span>
               <h3>
                 {locale === 'id'
-                  ? 'CALO — AI Router Publik 5 Alias Tongkrongan.'
-                  : 'CALO — Public AI Router with 5 Street Aliases.'}
+                  ? 'CALO — Layanan Model AI Publik 5 Persona MoE.'
+                  : 'CALO — Public MoE AI Service with 5 Specialist Personas.'}
               </h3>
               <p>
                 {locale === 'id'
-                  ? 'Panggil calo-kilat, dukun-kode, sampai penipu-halu lewat API OpenAI-compatible dengan kunci tamu 6 RPM & auto-failover.'
-                  : 'Call calo-kilat, dukun-kode, or penipu-halu via an OpenAI-compatible Go gateway with free 6 RPM keys and auto-failover.'}
+                  ? 'Panggil calo-kilat, dukun-kode, sampai penipu-halu lewat web & API OpenAI-compatible—tanpa instal app lokal, gratis 6 RPM.'
+                  : 'Call calo-kilat, dukun-kode, or penipu-halu via web & OpenAI-compatible API—no local app needed, free 6 RPM keys.'}
               </p>
             </div>
             <div className="home-eisp-companion-actions">
@@ -190,10 +206,10 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       </section>
 
       <section className="workshop-section section-pad">
-        <div className="section-kicker">
-          <span>{t.workshopKicker}</span>
-          <span>{locale === 'id' ? 'STATUS: KOPI PANAS, IDE LIAR' : 'STATUS: HOT COFFEE, WILD IDEAS'}</span>
-        </div>
+        <AvatarSectionKicker
+          left={t.workshopKicker}
+          right={locale === 'id' ? 'STATUS: KOPI PANAS, IDE LIAR' : 'STATUS: HOT COFFEE, WILD IDEAS'}
+        />
         <div className="workshop-grid">
           <div className="workshop-copy">
             <p className="mono-label">{locale === 'id' ? 'CORETAN DARI MEJA OPREK' : 'NOTES FROM THE BENCH'}</p>
@@ -209,17 +225,37 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
           <WorkshopPlate locale={locale} />
         </div>
+        <div className="home-handbook-strip">
+          <div className="home-handbook-copy">
+            <span className="mono-label">
+              {locale === 'id' ? 'BUKU PANDUAN · ONBOARDING & PAKET PNG' : 'HANDBOOK · ONBOARDING & PNG PACK'}
+            </span>
+            <p>
+              {locale === 'id'
+                ? 'Baru pertama mampir? Baca narasi lengkap AVATAR, checklist onboarding user hingga admin RBAC, dan unduh 19 aset PNG logo serta ilustrasi Risograph resmi.'
+                : 'First time at the bench? Read the full AVATAR narrative, run the interactive user-to-admin onboarding checklist, and download all 19 official PNG brand & Risograph assets.'}
+            </p>
+          </div>
+          <div className="home-handbook-actions">
+            <Link className="button button-dark" href={localizedPath(locale, 'about')}>
+              {locale === 'id' ? 'Buka Handbook AVATAR' : 'Open AVATAR Handbook'}<ArrowUpRight size={16} />
+            </Link>
+            <Link className="text-link" href={localizedPath(locale, 'about#asset-pack')}>
+              {locale === 'id' ? 'Paket Aset PNG (19)' : 'PNG Asset Pack (19)'}<ArrowUpRight size={15} />
+            </Link>
+          </div>
+        </div>
       </section>
 
       <section className="closing-cta">
-        <div className="section-kicker">
-          <span>{t.closingKicker}</span>
-          <span>{locale === 'id' ? 'BRIEF-NYA BOLEH NYELENEH' : 'THE BRIEF CAN BE WEIRD'}</span>
-        </div>
+        <AvatarSectionKicker
+          left={t.closingKicker}
+          right={locale === 'id' ? 'BRIEF-NYA BOLEH NYELENEH' : 'THE BRIEF CAN BE WEIRD'}
+        />
         <h2>{t.closingTitle[0]}<br />{t.closingTitle[1]} <span>{t.closingTitle[2]}</span></h2>
         <div className="closing-bottom">
           <p>{t.closingCopy}</p>
-          <Link className="button button-acid" href={localizedPath(locale, 'contact')}>
+          <Link className="button button-merah" href={localizedPath(locale, 'contact')}>
             {t.closingCta}<ArrowUpRight size={17} />
           </Link>
         </div>

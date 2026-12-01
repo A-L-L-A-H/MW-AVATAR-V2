@@ -6,8 +6,24 @@ export type EispSubscriberStatus = 'ACTIVE' | 'ISOLATED'
 export type EispInvoiceStatus = 'UNPAID' | 'OVERDUE' | 'PAID'
 export type EispQrisStatus = 'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED'
 export type EispJobAction = 'ISOLATE' | 'RESTORE' | 'SYNC_PROFILE'
-export type EispJobTrigger = 'MANUAL' | 'AUTO_QRIS' | 'BATCH_OVERDUE'
+export type EispJobTrigger = 'MANUAL' | 'AUTO_QRIS' | 'AUTO_CASH' | 'BATCH_OVERDUE'
 export type EispJobStatus = 'QUEUED' | 'EXECUTED'
+export type EispPaymentMethod = 'QRIS' | 'CASH' | 'TRANSFER'
+export type EispErrorCode =
+  | 'NOT_FOUND'
+  | 'DUPLICATE_PAYMENT_CONFLICT'
+  | 'STALE_BATCH_SNAPSHOT'
+  | 'INVALID_INPUT'
+
+export class EispDomainError extends Error {
+  readonly code: EispErrorCode
+
+  constructor(code: EispErrorCode, message: string) {
+    super(message)
+    this.name = 'EispDomainError'
+    this.code = code
+  }
+}
 
 export interface EispDiscoveredClient {
   username: string
@@ -70,6 +86,12 @@ export interface EispInvoice {
   status: EispInvoiceStatus
   paidAt?: string
   qrisRef?: string
+  paymentMethod?: EispPaymentMethod
+  mdrFeeIdr?: number
+  netAmountIdr?: number
+  collectedBy?: string
+  cashSettledAt?: string
+  settlementBatchId?: string
 }
 
 export interface EispQrisSession {
@@ -111,6 +133,27 @@ export interface EispSummary {
   overdueCount: number
   queuedJobsCount: number
   executedJobsCount: number
+  qrisCollectedIdr: number
+  cashCollectedIdr: number
+  cashUnsettledIdr: number
+  totalMdrFeeIdr: number
+  netCollectedIdr: number
+}
+
+export interface EispBatchIsolirPreview {
+  batchSnapshotToken: string
+  affectedCount: number
+  affectedSubscribers: Array<{
+    subscriberId: string
+    name: string
+    username: string
+    routerName: string
+    accessType: EispAccessType
+    overdueAmountIdr: number
+  }>
+  forwardScript: string
+  rollbackScript: string
+  generatedAt: string
 }
 
 export interface EispSnapshot {
@@ -919,9 +962,26 @@ export function buildEispSnapshot(state: EispState, now: Date = new Date()): Eis
   let collectedIdr = 0
   let outstandingIdr = 0
   let overdueCount = 0
+  let qrisCollectedIdr = 0
+  let cashCollectedIdr = 0
+  let cashUnsettledIdr = 0
+  let totalMdrFeeIdr = 0
+  let netCollectedIdr = 0
+
   for (const inv of state.invoices) {
     if (inv.status === 'PAID') {
       collectedIdr += inv.amountIdr
+      const mdr = inv.mdrFeeIdr ?? 0
+      totalMdrFeeIdr += mdr
+      netCollectedIdr += inv.netAmountIdr ?? Math.max(0, inv.amountIdr - mdr)
+      if (inv.paymentMethod === 'CASH') {
+        cashCollectedIdr += inv.amountIdr
+        if (!inv.cashSettledAt) {
+          cashUnsettledIdr += inv.amountIdr
+        }
+      } else {
+        qrisCollectedIdr += inv.amountIdr
+      }
     } else {
       outstandingIdr += inv.amountIdr
       if (inv.status === 'OVERDUE') overdueCount++
@@ -947,6 +1007,11 @@ export function buildEispSnapshot(state: EispState, now: Date = new Date()): Eis
       overdueCount,
       queuedJobsCount,
       executedJobsCount,
+      qrisCollectedIdr,
+      cashCollectedIdr,
+      cashUnsettledIdr,
+      totalMdrFeeIdr,
+      netCollectedIdr,
     },
     routers: state.routers,
     plans: state.plans,
@@ -1118,18 +1183,45 @@ function pushJob(
   return job
 }
 
+export const DEFAULT_QRIS_MDR_BPS = 70 // 0.70% standard Indonesian QRIS merchant discount rate
+
+export function calculateMdrFee(
+  amountIdr: number,
+  mdrRateBps = DEFAULT_QRIS_MDR_BPS,
+): { mdrFeeIdr: number; netAmountIdr: number } {
+  const safeAmount = Math.max(0, Math.round(amountIdr))
+  const safeBps = Math.max(0, Math.min(1000, Math.round(mdrRateBps)))
+  const mdrFeeIdr = Math.round((safeAmount * safeBps) / 10_000)
+  return {
+    mdrFeeIdr,
+    netAmountIdr: Math.max(0, safeAmount - mdrFeeIdr),
+  }
+}
+
 export function resolveQrisCheckout(
   state: EispState,
   refId: string,
   outcome: 'PAID' | 'FAILED' | 'EXPIRED',
   now: Date = new Date(),
+  mdrRateBps = DEFAULT_QRIS_MDR_BPS,
 ): {
   session: EispQrisSession
   autoRestoreJob: EispExecutionJob | null
   snapshot: EispSnapshot
 } {
   const session = state.qrisSessions.find((q) => q.refId === refId)
-  if (!session) throw new Error('QRIS session not found.')
+  if (!session) throw new EispDomainError('NOT_FOUND', 'QRIS session not found.')
+
+  const inv = state.invoices.find((i) => i.id === session.invoiceId)
+  if (outcome === 'PAID' && inv && inv.status === 'PAID') {
+    if (inv.qrisRef === refId && session.status === 'PAID') {
+      return { session, autoRestoreJob: null, snapshot: buildEispSnapshot(state, now) }
+    }
+    throw new EispDomainError(
+      'DUPLICATE_PAYMENT_CONFLICT',
+      `Invoice ${inv.id} is already settled via ${inv.paymentMethod || 'QRIS'}. Duplicate payment rejected.`,
+    )
+  }
 
   const ts = now.toISOString()
   session.status = outcome
@@ -1137,10 +1229,13 @@ export function resolveQrisCheckout(
 
   let autoRestoreJob: EispExecutionJob | null = null
   if (outcome === 'PAID') {
-    const inv = state.invoices.find((i) => i.id === session.invoiceId)
     if (inv) {
+      const { mdrFeeIdr, netAmountIdr } = calculateMdrFee(inv.amountIdr, mdrRateBps)
       inv.status = 'PAID'
       inv.paidAt = ts
+      inv.paymentMethod = 'QRIS'
+      inv.mdrFeeIdr = mdrFeeIdr
+      inv.netAmountIdr = netAmountIdr
     }
     const sub = state.subscribers.find((s) => s.id === session.subscriberId)
     if (sub && sub.status === 'ISOLATED') {
@@ -1151,6 +1246,111 @@ export function resolveQrisCheckout(
   return { session, autoRestoreJob, snapshot: buildEispSnapshot(state, now) }
 }
 
+/**
+ * Records an offline technician cash collection ("Bayar Tunai") with terminal PAID guard
+ * (`DUPLICATE_PAYMENT_CONFLICT`) and automatic line restoration if subscriber is isolated.
+ */
+export function recordCashPayment(
+  state: EispState,
+  invoiceId: string,
+  collectedBy: string,
+  now: Date = new Date(),
+): {
+  invoice: EispInvoice
+  autoRestoreJob: EispExecutionJob | null
+  snapshot: EispSnapshot
+} {
+  const tech = collectedBy.trim().slice(0, 80)
+  if (tech.length < 2) {
+    throw new EispDomainError('INVALID_INPUT', 'Technician collector name must be at least 2 characters.')
+  }
+  const inv = state.invoices.find((i) => i.id === invoiceId)
+  if (!inv) {
+    throw new EispDomainError('NOT_FOUND', `Invoice ${invoiceId} not found.`)
+  }
+  if (inv.status === 'PAID') {
+    throw new EispDomainError(
+      'DUPLICATE_PAYMENT_CONFLICT',
+      `Invoice ${inv.id} is already paid (${inv.paymentMethod || 'QRIS'}). Cannot record duplicate cash payment.`,
+    )
+  }
+
+  const ts = now.toISOString()
+  inv.status = 'PAID'
+  inv.paidAt = ts
+  inv.paymentMethod = 'CASH'
+  inv.mdrFeeIdr = 0
+  inv.netAmountIdr = inv.amountIdr
+  inv.collectedBy = tech
+  inv.cashSettledAt = undefined
+
+  let autoRestoreJob: EispExecutionJob | null = null
+  const sub = state.subscribers.find((s) => s.id === inv.subscriberId)
+  if (sub && sub.status === 'ISOLATED') {
+    autoRestoreJob = pushJob(state, sub, 'RESTORE', 'AUTO_CASH', true, now)
+  }
+
+  return { invoice: { ...inv }, autoRestoreJob, snapshot: buildEispSnapshot(state, now) }
+}
+
+/**
+ * Settles ("Setor Tunai") all unsettled cash invoices held by a field technician.
+ * Strictly idempotent: calling twice produces settledCount === 0 on the second pass.
+ */
+export function settleTechnicianCash(
+  state: EispState,
+  technicianName: string,
+  now: Date = new Date(),
+): {
+  technicianName: string
+  settledCount: number
+  settledAmountIdr: number
+  settlementBatchId: string | null
+  snapshot: EispSnapshot
+} {
+  const tech = technicianName.trim()
+  if (tech.length < 2) {
+    throw new EispDomainError('INVALID_INPUT', 'Technician name is required to settle cash.')
+  }
+  const normalizedTech = tech.toLowerCase()
+  const targets = state.invoices.filter(
+    (inv) =>
+      inv.status === 'PAID' &&
+      inv.paymentMethod === 'CASH' &&
+      !inv.cashSettledAt &&
+      (inv.collectedBy || '').trim().toLowerCase() === normalizedTech,
+  )
+
+  if (targets.length === 0) {
+    return {
+      technicianName: tech,
+      settledCount: 0,
+      settledAmountIdr: 0,
+      settlementBatchId: null,
+      snapshot: buildEispSnapshot(state, now),
+    }
+  }
+
+  state.seq += 1
+  const ts = now.toISOString()
+  const dayStamp = ts.slice(0, 10).replace(/-/g, '')
+  const batchId = `SET-${dayStamp}-${String(state.seq).padStart(3, '0')}`
+  let settledAmountIdr = 0
+  for (const inv of targets) {
+    inv.cashSettledAt = ts
+    inv.settlementBatchId = batchId
+    settledAmountIdr += inv.amountIdr
+  }
+
+  return {
+    technicianName: tech,
+    settledCount: targets.length,
+    settledAmountIdr,
+    settlementBatchId: batchId,
+    snapshot: buildEispSnapshot(state, now),
+  }
+}
+
 export function queueSubscriberAction(
   state: EispState,
   subscriberId: string,
@@ -1159,16 +1359,117 @@ export function queueSubscriberAction(
   now: Date = new Date(),
 ): { job: EispExecutionJob; snapshot: EispSnapshot } {
   const sub = state.subscribers.find((s) => s.id === subscriberId)
-  if (!sub) throw new Error('Subscriber not found.')
+  if (!sub) throw new EispDomainError('NOT_FOUND', 'Subscriber not found.')
   const job = pushJob(state, sub, action, 'MANUAL', executeNow, now)
   return { job, snapshot: buildEispSnapshot(state, now) }
+}
+
+function getEligibleOverdueTargets(state: EispState): Array<{
+  sub: EispSubscriber
+  plan: EispBillingPlan
+  overdueAmountIdr: number
+}> {
+  const overdueTotals = new Map<string, number>()
+  for (const inv of state.invoices) {
+    if (inv.status === 'OVERDUE') {
+      overdueTotals.set(inv.subscriberId, (overdueTotals.get(inv.subscriberId) ?? 0) + inv.amountIdr)
+    }
+  }
+  const targets: Array<{ sub: EispSubscriber; plan: EispBillingPlan; overdueAmountIdr: number }> = []
+  for (const sub of state.subscribers) {
+    const overdueAmountIdr = overdueTotals.get(sub.id)
+    if (!overdueAmountIdr || sub.status === 'ISOLATED') continue
+    const plan = state.plans.find((p) => p.id === sub.planId) ?? state.plans[0]
+    targets.push({ sub, plan, overdueAmountIdr })
+  }
+  targets.sort((a, b) => a.sub.id.localeCompare(b.sub.id))
+  return targets
+}
+
+export function computeOverdueBatchToken(state: EispState): string {
+  const targets = getEligibleOverdueTargets(state)
+  const canonical = targets
+    .map((t) => `${t.sub.id}:${t.sub.username}:${t.overdueAmountIdr}`)
+    .join('|')
+  let hash = 2166136261
+  for (let i = 0; i < canonical.length; i++) {
+    hash ^= canonical.charCodeAt(i)
+    hash = Math.imul(hash, 16777619) >>> 0
+  }
+  return `batch_${targets.length}_${hash.toString(16).padStart(8, '0')}`
+}
+
+/**
+ * Phase 1 (Dry-Run) of Safe Batch Isolir: computes affected subscribers, exact forward
+ * RouterOS commands, inverse `rollback-restore.rsc`, and an immutable snapshot token
+ * without modifying any subscriber or job state.
+ */
+export function previewIsolateOverdue(
+  state: EispState,
+  now: Date = new Date(),
+): EispBatchIsolirPreview {
+  const targets = getEligibleOverdueTargets(state)
+  const batchSnapshotToken = computeOverdueBatchToken(state)
+  const ts = now.toISOString()
+
+  const forwardLines = [
+    `# AVATAR E-ISP — Batch Isolir DRY-RUN Forward Script`,
+    `# Snapshot Token: ${batchSnapshotToken} | Generated: ${ts}`,
+    `# Affected Subscribers: ${targets.length}`,
+    '',
+  ]
+  const rollbackLines = [
+    `# AVATAR E-ISP — rollback-restore.rsc (Inverse Safety Restore Pack)`,
+    `# Snapshot Token: ${batchSnapshotToken} | Generated: ${ts}`,
+    `# Run this script to immediately restore all ${targets.length} accounts from this batch.`,
+    '',
+  ]
+
+  for (const { sub, plan } of targets) {
+    forwardLines.push(`# ISOLATE ${sub.name} (${sub.username}) @ ${sub.routerName}`)
+    forwardLines.push(
+      buildRouterOsCommand(sub.username, sub.accessType, 'ISOLATE', plan.profile, plan.isolateProfile),
+    )
+    forwardLines.push('')
+
+    rollbackLines.push(`# ROLLBACK RESTORE ${sub.name} (${sub.username}) @ ${sub.routerName}`)
+    rollbackLines.push(
+      buildRouterOsCommand(sub.username, sub.accessType, 'RESTORE', plan.profile, plan.isolateProfile),
+    )
+    rollbackLines.push('')
+  }
+
+  return {
+    batchSnapshotToken,
+    affectedCount: targets.length,
+    affectedSubscribers: targets.map(({ sub, overdueAmountIdr }) => ({
+      subscriberId: sub.id,
+      name: sub.name,
+      username: sub.username,
+      routerName: sub.routerName,
+      accessType: sub.accessType,
+      overdueAmountIdr,
+    })),
+    forwardScript: forwardLines.join('\n'),
+    rollbackScript: rollbackLines.join('\n'),
+    generatedAt: ts,
+  }
 }
 
 export function isolateAllOverdue(
   state: EispState,
   executeNow: boolean,
   now: Date = new Date(),
-): { count: number; snapshot: EispSnapshot } {
+  confirmBatchToken?: string,
+): { count: number; batchSnapshotToken: string; rollbackScript: string; snapshot: EispSnapshot } {
+  const preview = previewIsolateOverdue(state, now)
+  if (confirmBatchToken && confirmBatchToken !== preview.batchSnapshotToken) {
+    throw new EispDomainError(
+      'STALE_BATCH_SNAPSHOT',
+      `Overdue billing state changed since dry-run preview (expected ${preview.batchSnapshotToken}, received ${confirmBatchToken}). Batch aborted to protect recently-paid subscribers.`,
+    )
+  }
+
   const overdueSubIds = new Set(
     state.invoices.filter((i) => i.status === 'OVERDUE').map((i) => i.subscriberId),
   )
@@ -1178,7 +1479,12 @@ export function isolateAllOverdue(
     pushJob(state, sub, 'ISOLATE', 'BATCH_OVERDUE', executeNow, now)
     count += 1
   }
-  return { count, snapshot: buildEispSnapshot(state, now) }
+  return {
+    count,
+    batchSnapshotToken: preview.batchSnapshotToken,
+    rollbackScript: preview.rollbackScript,
+    snapshot: buildEispSnapshot(state, now),
+  }
 }
 
 export function executePendingJobs(

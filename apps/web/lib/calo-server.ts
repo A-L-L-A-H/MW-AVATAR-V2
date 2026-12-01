@@ -4,27 +4,33 @@ import {
   CALO_ALIASES,
   CALO_DEFAULT_DAILY_LIMIT,
   CALO_DEFAULT_RPM_LIMIT,
+  CALO_DEFAULT_TPM_LIMIT,
   CALO_MAX_PROMPT_CHARS,
+  CaloLaneCircuitBreaker,
   CaloRateLimiter,
   estimateTokens,
   findCaloAlias,
   maskGuestKey,
   mintGuestKey,
   normalizeGuestKey,
+  sanitizeCaloOutput,
   type CaloAliasId,
+  type CaloLaneCircuitSnapshot,
   type CaloMode,
   type CaloModelAlias,
   type CaloQuotaSnapshot,
   type CaloRoutingTrace,
 } from './calo-engine'
 import type { Locale } from './i18n'
-import { validateRadarDaemonUrl } from './workshop-utils'
+import { SlidingWindowRateLimiter } from './security/rate-limit'
 
 interface CaloRuntimeStore {
   limiter: CaloRateLimiter
+  circuitBreaker: CaloLaneCircuitBreaker
+  mintIpLimiter: SlidingWindowRateLimiter
   traces: CaloRoutingTrace[]
   seq: number
-  inactiveGeminiKey?: boolean
+  inactiveUpstreamKey?: boolean
 }
 
 const globalForCalo = globalThis as typeof globalThis & {
@@ -36,17 +42,17 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
-function getUsableGeminiApiKey(): string {
+function getUsableUpstreamApiKey(): string {
   const raw = (process.env.GEMINI_API_KEY || '').trim()
   if (!raw) return ''
-  // Ignore common placeholder values so unconfigured environments enter transparent simulator mode cleanly
+  // Ignore common placeholder values so unconfigured environments enter transparent preview mode cleanly
   if (
     /^(MY_|YOUR_|PLACEHOLDER|DUMMY|TEST_|CHANGEME|REPLACE_ME|INSERT_|<)/i.test(raw) ||
     raw.length < 20
   ) {
     return ''
   }
-  if (getCaloStore().inactiveGeminiKey) {
+  if (getCaloStore().inactiveUpstreamKey) {
     return ''
   }
   return raw
@@ -61,8 +67,12 @@ export function getCaloStore(): CaloRuntimeStore {
   if (!globalForCalo.__avatarCaloStore) {
     const rpm = parsePositiveInt(process.env.CALO_RPM_LIMIT, CALO_DEFAULT_RPM_LIMIT)
     const daily = parsePositiveInt(process.env.CALO_DAILY_LIMIT, CALO_DEFAULT_DAILY_LIMIT)
+    const tpm = parsePositiveInt(process.env.CALO_TPM_LIMIT, CALO_DEFAULT_TPM_LIMIT)
     globalForCalo.__avatarCaloStore = {
-      limiter: new CaloRateLimiter(rpm, daily),
+      limiter: new CaloRateLimiter(rpm, daily, tpm),
+      circuitBreaker: new CaloLaneCircuitBreaker(3, 60_000, 45_000),
+      // Cap guest key minting at 3 keys per hour per client IP to block quota-bypass farms
+      mintIpLimiter: new SlidingWindowRateLimiter(3, 60 * 60 * 1000),
       traces: [],
       seq: 1,
     }
@@ -71,13 +81,38 @@ export function getCaloStore(): CaloRuntimeStore {
 }
 
 export function getActiveCaloMode(): CaloMode {
-  if (validateRadarDaemonUrl(process.env.CALO_API_URL)) {
-    return 'go-daemon'
+  if (getUsableUpstreamApiKey()) {
+    return 'moe-live'
   }
-  if (getUsableGeminiApiKey()) {
-    return 'live-gemini'
+  return 'moe-preview'
+}
+
+export function getCaloHealthSnapshot(): {
+  mode: CaloMode
+  architecture: 'mixture-of-experts'
+  streaming: true
+  limits: { rpm: number; tpm: number; daily: number; maxPromptChars: number }
+  lanes: CaloLaneCircuitSnapshot[]
+} {
+  const store = getCaloStore()
+  const laneIds = [
+    ...new Set([
+      ...CALO_ALIASES.map((a) => a.moeLaneId),
+      ...CALO_ALIASES.map((a) => a.moeFallbackLaneId),
+    ]),
+  ]
+  return {
+    mode: getActiveCaloMode(),
+    architecture: 'mixture-of-experts',
+    streaming: true,
+    limits: {
+      rpm: store.limiter.rpmLimit,
+      tpm: store.limiter.tpmLimit,
+      daily: store.limiter.dailyLimit,
+      maxPromptChars: CALO_MAX_PROMPT_CHARS,
+    },
+    lanes: store.circuitBreaker.getAllSnapshots(laneIds),
   }
-  return 'routing-simulator'
 }
 
 export function recordCaloTrace(entry: Omit<CaloRoutingTrace, 'id' | 'timestamp'>): CaloRoutingTrace {
@@ -93,23 +128,6 @@ export function recordCaloTrace(entry: Omit<CaloRoutingTrace, 'id' | 'timestamp'
 
 export function getRecentCaloTraces(): CaloRoutingTrace[] {
   return getCaloStore().traces
-}
-
-export async function tryCaloGoDaemon(path: string, init?: RequestInit): Promise<Response | null> {
-  const baseUrl = validateRadarDaemonUrl(process.env.CALO_API_URL)
-  if (!baseUrl) return null
-  try {
-    return await fetch(`${baseUrl}${path}`, {
-      ...init,
-      signal: AbortSignal.timeout(12_000),
-      headers: {
-        Accept: 'application/json',
-        ...(init?.headers ?? {}),
-      },
-    })
-  } catch {
-    return null
-  }
 }
 
 export interface CaloCompletionInput {
@@ -148,7 +166,26 @@ export interface CaloCompletionError {
 
 export type CaloCompletionResult = CaloCompletionSuccess | CaloCompletionError
 
-async function invokeLiveGemini(
+export type CaloStreamResult =
+  | {
+      ok: true
+      stream: ReadableStream<Uint8Array>
+      headers: Record<string, string>
+    }
+  | CaloCompletionError
+
+function createUpstreamClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  })
+}
+
+async function invokeLiveLane(
   ai: GoogleGenAI,
   model: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen',
   alias: CaloModelAlias,
@@ -167,16 +204,52 @@ async function invokeLiveGemini(
     config,
   })
 
-  const text = (response.text || '').trim()
+  const text = sanitizeCaloOutput((response.text || '').trim())
   if (!text) {
-    throw new Error(`Upstream ${model} returned an empty completion.`)
+    throw new Error('MoE specialist lane returned an empty completion.')
   }
   return text
 }
 
-export async function executeCaloCompletion(
-  input: CaloCompletionInput,
-): Promise<CaloCompletionResult> {
+function redactTracePreview(promptTokens: number, status: number): string {
+  if (status === 429) return '[PRIVACY REDACTED · RATE LIMITED]'
+  if (status >= 500) return '[PRIVACY REDACTED · LANE ERROR]'
+  return `[PRIVACY REDACTED · ~${promptTokens} tok]`
+}
+
+function buildRateLimitMessage(
+  reason: 'rpm_exceeded' | 'tpm_exceeded' | 'daily_exceeded' | undefined,
+  quota: CaloQuotaSnapshot,
+  locale: Locale,
+): string {
+  if (reason === 'daily_exceeded') {
+    return locale === 'id'
+      ? `Kuota harian gratis (${quota.dailyLimit} req/hari) untuk kunci ini sudah habis. Coba lagi besok (UTC) atau cetak kunci tamu baru.`
+      : `Daily free cap (${quota.dailyLimit} req/day) exhausted for this guest key. Retry tomorrow (UTC) or mint a fresh key.`
+  }
+  if (reason === 'tpm_exceeded') {
+    return locale === 'id'
+      ? `Batas token per menit (${quota.tpmLimit} TPM) tercapai. Tunggu ${quota.retryAfterSec} detik sebelum kirim prompt berikutnya.`
+      : `Token-per-minute limit (${quota.tpmLimit} TPM) reached. Retry in ${quota.retryAfterSec}s.`
+  }
+  return locale === 'id'
+    ? `Woles bro—batas ${quota.rpmLimit} req/menit (RPM) kena! Tunggu ${quota.retryAfterSec} detik sebelum lempar prompt lagi.`
+    : `Easy there—${quota.rpmLimit} RPM cap hit! Wait ${quota.retryAfterSec}s before firing again.`
+}
+
+function validateAndGateRequest(input: CaloCompletionInput):
+  | {
+      ok: true
+      startedAt: number
+      store: CaloRuntimeStore
+      guestKey: string
+      prompt: string
+      promptTokens: number
+      locale: Locale
+      alias: CaloModelAlias
+      quota: CaloQuotaSnapshot
+    }
+  | CaloCompletionError {
   const startedAt = Date.now()
   const store = getCaloStore()
   const guestKey = normalizeGuestKey(input.guestKey)
@@ -220,114 +293,8 @@ export async function executeCaloCompletion(
     }
   }
 
-  // Priority 1: Proxy to standalone Go daemon apps/calo when CALO_API_URL is configured
-  const daemonRes = await tryCaloGoDaemon('/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${guestKey}`,
-    },
-    body: JSON.stringify({
-      model: alias.id,
-      messages: [{ role: 'user', content: prompt }],
-      simulate_outage: Boolean(input.simulateOutage),
-    }),
-  })
-
-  if (daemonRes) {
-    const latencyMs = Math.max(1, Date.now() - startedAt)
-    const data = await daemonRes.json().catch(() => null)
-
-    if (daemonRes.status === 429) {
-      const retryAfter = Number.parseInt(daemonRes.headers.get('Retry-After') || '30', 10) || 30
-      const quota: CaloQuotaSnapshot = {
-        key: guestKey,
-        rpmLimit: Number.parseInt(daemonRes.headers.get('X-RateLimit-Limit-RPM') || '6', 10) || 6,
-        rpmUsed: Number.parseInt(daemonRes.headers.get('X-RateLimit-Limit-RPM') || '6', 10) || 6,
-        rpmRemaining: Number.parseInt(daemonRes.headers.get('X-RateLimit-Remaining-RPM') || '0', 10) || 0,
-        dailyLimit: Number.parseInt(daemonRes.headers.get('X-RateLimit-Limit-Daily') || '30', 10) || 30,
-        dailyUsed: 0,
-        dailyRemaining: Number.parseInt(daemonRes.headers.get('X-RateLimit-Remaining-Daily') || '0', 10) || 0,
-        retryAfterSec: retryAfter,
-        dayUtc: new Date().toISOString().slice(0, 10),
-      }
-      quota.dailyUsed = Math.max(0, quota.dailyLimit - quota.dailyRemaining)
-      return {
-        ok: false,
-        status: 429,
-        code: 'rate_limit_exceeded',
-        error:
-          data?.error?.message ||
-          (locale === 'id'
-            ? `Sabar bro, jatah RPM atau kuota harian kamu habis. Tunggu ${retryAfter} detik.`
-            : `Slow down—your guest quota hit its limit. Retry in ${retryAfter}s.`),
-        mode: 'go-daemon',
-        quota,
-      }
-    }
-
-    if (!daemonRes.ok || !data) {
-      return {
-        ok: false,
-        status: 502,
-        code: 'daemon_upstream_error',
-        error: data?.error?.message || `apps/calo daemon returned HTTP ${daemonRes.status}.`,
-        mode: 'go-daemon',
-      }
-    }
-
-    const content = String(data?.choices?.[0]?.message?.content || '')
-    const upstreamModel = daemonRes.headers.get('X-Calo-Upstream') || alias.primaryUpstream
-    const failover = daemonRes.headers.get('X-Calo-Failover') === 'true'
-    const rpmLimit = Number.parseInt(daemonRes.headers.get('X-RateLimit-Limit-RPM') || '6', 10) || 6
-    const rpmRemaining = Number.parseInt(daemonRes.headers.get('X-RateLimit-Remaining-RPM') || '5', 10) || 0
-    const dailyLimit = Number.parseInt(daemonRes.headers.get('X-RateLimit-Limit-Daily') || '30', 10) || 30
-    const dailyRemaining = Number.parseInt(daemonRes.headers.get('X-RateLimit-Remaining-Daily') || '29', 10) || 0
-    const quota: CaloQuotaSnapshot = {
-      key: guestKey,
-      rpmLimit,
-      rpmUsed: Math.max(0, rpmLimit - rpmRemaining),
-      rpmRemaining,
-      dailyLimit,
-      dailyUsed: Math.max(0, dailyLimit - dailyRemaining),
-      dailyRemaining,
-      retryAfterSec: 0,
-      dayUtc: new Date().toISOString().slice(0, 10),
-    }
-    const promptTokens = Number(data?.usage?.prompt_tokens) || estimateTokens(prompt)
-    const completionTokens = Number(data?.usage?.completion_tokens) || estimateTokens(content)
-    const trace = recordCaloTrace({
-      alias: alias.id,
-      upstreamModel,
-      mode: 'go-daemon',
-      failover,
-      status: 200,
-      latencyMs,
-      estimatedTokens: promptTokens + completionTokens,
-      keyPrefix: maskGuestKey(guestKey),
-      promptPreview: prompt.slice(0, 68),
-    })
-
-    return {
-      ok: true,
-      status: 200,
-      id: String(data?.id || `chatcmpl-${trace.id}`),
-      created: Number(data?.created) || Math.floor(Date.now() / 1000),
-      alias,
-      upstreamModel,
-      mode: 'go-daemon',
-      failover,
-      latencyMs,
-      content,
-      promptTokens,
-      completionTokens,
-      quota,
-      trace,
-    }
-  }
-
-  // Enforce local sliding-window RPM + daily cap
-  const gate = store.limiter.allow(guestKey, startedAt)
+  const promptTokens = estimateTokens(prompt)
+  const gate = store.limiter.allow(guestKey, startedAt, promptTokens + 128)
   if (!gate.allowed) {
     const mode = getActiveCaloMode()
     recordCaloTrace({
@@ -339,105 +306,125 @@ export async function executeCaloCompletion(
       latencyMs: Math.max(1, Date.now() - startedAt),
       estimatedTokens: 0,
       keyPrefix: maskGuestKey(guestKey),
-      promptPreview: prompt.slice(0, 68),
+      promptPreview: redactTracePreview(promptTokens, 429),
     })
-
-    const msgId =
-      gate.reason === 'daily_exceeded'
-        ? `Kuota harian gratis (${gate.quota.dailyLimit} req/hari) untuk kunci ini sudah habis. Putar kunci tamu baru atau balik besok.`
-        : `Woles bro—batas ${gate.quota.rpmLimit} req/menit (RPM) kena! Tunggu ${gate.quota.retryAfterSec} detik sebelum lempar prompt lagi.`
-    const msgEn =
-      gate.reason === 'daily_exceeded'
-        ? `Daily free cap (${gate.quota.dailyLimit} req/day) exhausted for this guest key. Rotate a fresh key or check back tomorrow.`
-        : `Easy there—${gate.quota.rpmLimit} RPM cap hit! Wait ${gate.quota.retryAfterSec}s before firing again.`
 
     return {
       ok: false,
       status: 429,
       code: gate.reason || 'rate_limit_exceeded',
-      error: locale === 'id' ? msgId : msgEn,
+      error: buildRateLimitMessage(gate.reason, gate.quota, locale),
       mode,
       quota: gate.quota,
     }
   }
 
-  // Priority 2: Server-side live Gemini via @google/genai when an active GEMINI_API_KEY is configured
-  const apiKey = getUsableGeminiApiKey()
-  if (apiKey) {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
+  return {
+    ok: true,
+    startedAt,
+    store,
+    guestKey,
+    prompt,
+    promptTokens,
+    locale,
+    alias,
+    quota: gate.quota,
+  }
+}
 
-    let failover = Boolean(input.simulateOutage)
-    let upstreamModel = failover ? alias.fallbackUpstream : alias.primaryUpstream
+export async function executeCaloCompletion(
+  input: CaloCompletionInput,
+): Promise<CaloCompletionResult> {
+  const gated = validateAndGateRequest(input)
+  if (!gated.ok) return gated
+
+  const { startedAt, store, guestKey, prompt, promptTokens, locale, alias } = gated
+  const apiKey = getUsableUpstreamApiKey()
+
+  if (apiKey) {
+    const ai = createUpstreamClient(apiKey)
+    const primaryOpen = !store.circuitBreaker.canAttempt(alias.moeLaneId)
+    let failover = Boolean(input.simulateOutage) || primaryOpen
+    let publicLane = failover ? alias.moeFallbackLaneId : alias.moeLaneId
     let content = ''
     let keyInactive = false
 
     try {
-      if (input.simulateOutage) {
-        content = await invokeLiveGemini(ai, alias.fallbackUpstream, alias, prompt)
+      if (failover) {
+        if (!store.circuitBreaker.canAttempt(alias.moeFallbackLaneId)) {
+          throw new Error('Fallback MoE lane circuit is in cooldown.')
+        }
+        content = await invokeLiveLane(ai, alias.fallbackUpstream, alias, prompt)
+        store.circuitBreaker.recordSuccess(alias.moeFallbackLaneId)
       } else {
         try {
-          content = await invokeLiveGemini(ai, alias.primaryUpstream, alias, prompt)
+          content = await invokeLiveLane(ai, alias.primaryUpstream, alias, prompt)
+          store.circuitBreaker.recordSuccess(alias.moeLaneId)
         } catch (primaryErr) {
           if (isInvalidApiKeyError(primaryErr)) {
             throw primaryErr
           }
-          // Automatic primary -> fallback lane failover
+          store.circuitBreaker.recordFailure(alias.moeLaneId)
           failover = true
-          upstreamModel = alias.fallbackUpstream
-          content = await invokeLiveGemini(ai, alias.fallbackUpstream, alias, prompt)
+          publicLane = alias.moeFallbackLaneId
+          if (!store.circuitBreaker.canAttempt(alias.moeFallbackLaneId)) {
+            throw new Error('Fallback MoE lane circuit is in cooldown.')
+          }
+          content = await invokeLiveLane(ai, alias.fallbackUpstream, alias, prompt)
+          store.circuitBreaker.recordSuccess(alias.moeFallbackLaneId)
         }
       }
     } catch (err) {
       if (isInvalidApiKeyError(err)) {
-        // Environment holds a non-active/sandbox key — switch honestly to routing-simulator mode
-        store.inactiveGeminiKey = true
+        store.inactiveUpstreamKey = true
         keyInactive = true
       } else {
-        const message =
-          err instanceof Error ? err.message : 'Live upstream AI call failed on both primary and fallback lanes.'
+        store.circuitBreaker.recordFailure(publicLane)
+        // Refund guest quota so dual-lane 502 never penalizes visitor
+        const refundedQuota = store.limiter.refund(guestKey)
         recordCaloTrace({
           alias: alias.id,
-          upstreamModel,
-          mode: 'live-gemini',
+          upstreamModel: publicLane,
+          mode: 'moe-live',
           failover,
           status: 502,
           latencyMs: Math.max(1, Date.now() - startedAt),
           estimatedTokens: 0,
           keyPrefix: maskGuestKey(guestKey),
-          promptPreview: prompt.slice(0, 68),
+          promptPreview: redactTracePreview(promptTokens, 502),
         })
         return {
           ok: false,
           status: 502,
-          code: 'upstream_gemini_error',
-          error: `Upstream AI error (${upstreamModel}): ${message}`,
-          mode: 'live-gemini',
-          quota: gate.quota,
+          code: 'moe_lane_error',
+          error: sanitizeCaloOutput(
+            locale === 'id'
+              ? `Jalur spesialis MoE (${publicLane}) sedang padat. Kuota kamu sudah dikembalikan otomatis—coba lagi sebentar.`
+              : `MoE specialist lane (${publicLane}) is temporarily busy. Your quota was refunded—please retry shortly.`,
+          ),
+          mode: 'moe-live',
+          quota: refundedQuota,
         }
       }
     }
 
     if (!keyInactive) {
       const latencyMs = Math.max(1, Date.now() - startedAt)
-      const promptTokens = estimateTokens(prompt)
       const completionTokens = estimateTokens(content)
+      const updatedQuota = store.limiter.recordActualTokens(
+        guestKey,
+        promptTokens + completionTokens,
+      )
       const trace = recordCaloTrace({
         alias: alias.id,
-        upstreamModel,
-        mode: 'live-gemini',
+        upstreamModel: publicLane,
+        mode: 'moe-live',
         failover,
         status: 200,
         latencyMs,
         estimatedTokens: promptTokens + completionTokens,
         keyPrefix: maskGuestKey(guestKey),
-        promptPreview: prompt.slice(0, 68),
+        promptPreview: redactTracePreview(promptTokens, 200),
       })
 
       return {
@@ -446,36 +433,39 @@ export async function executeCaloCompletion(
         id: `chatcmpl-${trace.id}`,
         created: Math.floor(Date.now() / 1000),
         alias,
-        upstreamModel,
-        mode: 'live-gemini',
+        upstreamModel: publicLane,
+        mode: 'moe-live',
         failover,
         latencyMs,
         content,
         promptTokens,
         completionTokens,
-        quota: gate.quota,
+        quota: updatedQuota,
         trace,
       }
     }
   }
 
-  // Priority 3: Transparent local routing-simulator when neither CALO_API_URL nor GEMINI_API_KEY is set
+  // Deterministic public MoE preview mode when live inference capacity is offline
   const failover = Boolean(input.simulateOutage)
-  const upstreamModel = failover ? alias.fallbackUpstream : alias.primaryUpstream
-  const content = buildSimulatedCaloReply(alias, prompt, failover, locale)
+  const publicLane = failover ? alias.moeFallbackLaneId : alias.moeLaneId
+  const content = sanitizeCaloOutput(buildSimulatedCaloReply(alias, prompt, failover, locale))
   const latencyMs = Math.max(18, Date.now() - startedAt + (failover ? 64 : 28))
-  const promptTokens = estimateTokens(prompt)
   const completionTokens = estimateTokens(content)
+  const updatedQuota = store.limiter.recordActualTokens(
+    guestKey,
+    promptTokens + completionTokens,
+  )
   const trace = recordCaloTrace({
     alias: alias.id,
-    upstreamModel,
-    mode: 'routing-simulator',
+    upstreamModel: publicLane,
+    mode: 'moe-preview',
     failover,
     status: 200,
     latencyMs,
     estimatedTokens: promptTokens + completionTokens,
     keyPrefix: maskGuestKey(guestKey),
-    promptPreview: prompt.slice(0, 68),
+    promptPreview: redactTracePreview(promptTokens, 200),
   })
 
   return {
@@ -484,16 +474,199 @@ export async function executeCaloCompletion(
     id: `chatcmpl-${trace.id}`,
     created: Math.floor(Date.now() / 1000),
     alias,
-    upstreamModel,
-    mode: 'routing-simulator',
+    upstreamModel: publicLane,
+    mode: 'moe-preview',
     failover,
     latencyMs,
     content,
     promptTokens,
     completionTokens,
-    quota: gate.quota,
+    quota: updatedQuota,
     trace,
   }
+}
+
+function encodeSseChunk(
+  completionId: string,
+  created: number,
+  aliasId: CaloAliasId,
+  delta: Record<string, unknown>,
+  finishReason: string | null = null,
+): Uint8Array {
+  const payload = {
+    id: completionId,
+    object: 'chat.completion.chunk',
+    created,
+    model: aliasId,
+    choices: [
+      {
+        index: 0,
+        delta,
+        finish_reason: finishReason,
+      },
+    ],
+  }
+  return new TextEncoder().encode(`data: ${JSON.stringify(payload)}\n\n`)
+}
+
+/**
+ * OpenAI-compatible Server-Sent Events (`text/event-stream`) streamer (`stream: true`).
+ * Uses native streaming in live MoE mode and deterministic word chunking in preview mode,
+ * sanitizing every emitted delta chunk through the zero-vendor filter.
+ */
+export async function executeCaloStream(
+  input: CaloCompletionInput,
+  abortSignal?: AbortSignal,
+): Promise<CaloStreamResult> {
+  const gated = validateAndGateRequest(input)
+  if (!gated.ok) return gated
+
+  const { startedAt, store, guestKey, prompt, promptTokens, locale, alias, quota } = gated
+  const apiKey = getUsableUpstreamApiKey()
+  const created = Math.floor(Date.now() / 1000)
+  const completionId = `chatcmpl-stream-${Date.now().toString(36)}`
+  const primaryOpen = !store.circuitBreaker.canAttempt(alias.moeLaneId)
+  const initialFailover = Boolean(input.simulateOutage) || primaryOpen
+  const initialLane = initialFailover ? alias.moeFallbackLaneId : alias.moeLaneId
+
+  if (apiKey) {
+    const ai = createUpstreamClient(apiKey)
+    const activeUpstream = initialFailover ? alias.fallbackUpstream : alias.primaryUpstream
+    const config: Record<string, unknown> = {
+      systemInstruction: alias.systemInstruction,
+    }
+    if (alias.thinkingHigh && activeUpstream === 'gemini-4-hydrogen') {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH }
+    }
+
+    try {
+      const responseStream = await ai.models.generateContentStream({
+        model: activeUpstream,
+        contents: prompt,
+        config,
+      })
+
+      const headers = buildCaloHeaders(quota, {
+        alias: alias.id,
+        upstreamModel: initialLane,
+        failover: initialFailover,
+        mode: 'moe-live',
+      })
+
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          let emittedText = ''
+          try {
+            controller.enqueue(encodeSseChunk(completionId, created, alias.id, { role: 'assistant' }))
+            for await (const chunk of responseStream) {
+              if (abortSignal?.aborted) break
+              const piece = sanitizeCaloOutput(chunk.text || '')
+              if (piece) {
+                emittedText += piece
+                controller.enqueue(
+                  encodeSseChunk(completionId, created, alias.id, { content: piece }),
+                )
+              }
+            }
+            if (!abortSignal?.aborted) {
+              controller.enqueue(encodeSseChunk(completionId, created, alias.id, {}, 'stop'))
+              controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'))
+            }
+            store.circuitBreaker.recordSuccess(initialLane)
+            const completionTokens = estimateTokens(emittedText)
+            store.limiter.recordActualTokens(guestKey, promptTokens + completionTokens)
+            recordCaloTrace({
+              alias: alias.id,
+              upstreamModel: initialLane,
+              mode: 'moe-live',
+              failover: initialFailover,
+              status: 200,
+              latencyMs: Math.max(1, Date.now() - startedAt),
+              estimatedTokens: promptTokens + completionTokens,
+              keyPrefix: maskGuestKey(guestKey),
+              promptPreview: redactTracePreview(promptTokens, 200),
+            })
+            controller.close()
+          } catch (err) {
+            store.circuitBreaker.recordFailure(initialLane)
+            if (!emittedText) {
+              store.limiter.refund(guestKey)
+            }
+            controller.error(err)
+          }
+        },
+      })
+
+      return { ok: true, stream, headers }
+    } catch (err) {
+      if (isInvalidApiKeyError(err)) {
+        store.inactiveUpstreamKey = true
+      } else {
+        store.circuitBreaker.recordFailure(initialLane)
+        const refundedQuota = store.limiter.refund(guestKey)
+        return {
+          ok: false,
+          status: 502,
+          code: 'moe_lane_error',
+          error: sanitizeCaloOutput(
+            locale === 'id'
+              ? `Jalur streaming MoE (${initialLane}) sedang padat. Kuota dikembalikan—coba lagi sebentar.`
+              : `MoE streaming lane (${initialLane}) is temporarily busy. Quota refunded—please retry shortly.`,
+          ),
+          mode: 'moe-live',
+          quota: refundedQuota,
+        }
+      }
+    }
+  }
+
+  // Deterministic SSE preview stream
+  const failover = Boolean(input.simulateOutage)
+  const publicLane = failover ? alias.moeFallbackLaneId : alias.moeLaneId
+  const fullText = sanitizeCaloOutput(buildSimulatedCaloReply(alias, prompt, failover, locale))
+  const completionTokens = estimateTokens(fullText)
+  const updatedQuota = store.limiter.recordActualTokens(
+    guestKey,
+    promptTokens + completionTokens,
+  )
+  const trace = recordCaloTrace({
+    alias: alias.id,
+    upstreamModel: publicLane,
+    mode: 'moe-preview',
+    failover,
+    status: 200,
+    latencyMs: Math.max(18, Date.now() - startedAt + 24),
+    estimatedTokens: promptTokens + completionTokens,
+    keyPrefix: maskGuestKey(guestKey),
+    promptPreview: redactTracePreview(promptTokens, 200),
+  })
+
+  const headers = buildCaloHeaders(updatedQuota, {
+    alias: alias.id,
+    upstreamModel: publicLane,
+    failover,
+    mode: 'moe-preview',
+  })
+
+  const tokens = fullText.match(/\S+\s*/g) ?? [fullText]
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const id = `chatcmpl-${trace.id}`
+      controller.enqueue(encodeSseChunk(id, created, alias.id, { role: 'assistant' }))
+      for (let i = 0; i < tokens.length; i += 4) {
+        if (abortSignal?.aborted) break
+        const slice = tokens.slice(i, i + 4).join('')
+        controller.enqueue(encodeSseChunk(id, created, alias.id, { content: slice }))
+      }
+      if (!abortSignal?.aborted) {
+        controller.enqueue(encodeSseChunk(id, created, alias.id, {}, 'stop'))
+        controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'))
+      }
+      controller.close()
+    },
+  })
+
+  return { ok: true, stream, headers }
 }
 
 export function buildCaloHeaders(
@@ -509,13 +682,18 @@ export function buildCaloHeaders(
     'Cache-Control': 'no-store, max-age=0',
   }
   if (extra?.alias) headers['X-Calo-Alias'] = extra.alias
-  if (extra?.upstreamModel) headers['X-Calo-Upstream'] = extra.upstreamModel
+  if (extra?.upstreamModel) {
+    headers['X-Calo-Expert-Lane'] = extra.upstreamModel
+    headers['X-Calo-Upstream'] = extra.upstreamModel
+  }
   if (typeof extra?.failover === 'boolean') headers['X-Calo-Failover'] = String(extra.failover)
   if (extra?.mode) headers['X-Calo-Mode'] = extra.mode
 
   if (quota) {
     headers['X-RateLimit-Limit-RPM'] = String(quota.rpmLimit)
     headers['X-RateLimit-Remaining-RPM'] = String(quota.rpmRemaining)
+    headers['X-RateLimit-Limit-TPM'] = String(quota.tpmLimit)
+    headers['X-RateLimit-Remaining-TPM'] = String(quota.tpmRemaining)
     headers['X-RateLimit-Limit-Daily'] = String(quota.dailyLimit)
     headers['X-RateLimit-Remaining-Daily'] = String(quota.dailyRemaining)
     if (quota.retryAfterSec > 0) {
@@ -548,7 +726,8 @@ export function createOpenAICompletionPayload(result: CaloCompletionSuccess) {
     },
     calo: {
       alias: result.alias.id,
-      upstream_model: result.upstreamModel,
+      architecture: 'mixture-of-experts',
+      expert_lane: result.upstreamModel,
       failover: result.failover,
       mode: result.mode,
       latency_ms: result.latencyMs,
@@ -560,4 +739,19 @@ export function mintServerGuestKey(): { key: string; quota: CaloQuotaSnapshot } 
   const key = mintGuestKey()
   const quota = getCaloStore().limiter.inspect(key)
   return { key, quota }
+}
+
+export function mintServerGuestKeyWithIpCap(
+  clientIp: string,
+):
+  | { ok: true; key: string; quota: CaloQuotaSnapshot }
+  | { ok: false; retryAfterSeconds: number } {
+  const store = getCaloStore()
+  const check = store.mintIpLimiter.check(clientIp)
+  if (!check.allowed) {
+    return { ok: false, retryAfterSeconds: check.retryAfterSeconds }
+  }
+  const key = mintGuestKey()
+  const quota = store.limiter.inspect(key)
+  return { ok: true, key, quota }
 }

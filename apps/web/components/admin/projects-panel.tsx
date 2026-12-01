@@ -22,7 +22,7 @@ import {
   type ProjectUpdateInput,
   type TaskKind,
   type TaskStatus,
-} from '@/lib/domain/operations'
+} from '@avatar/db'
 
 interface ProjectsPanelProps {
   locale: 'en' | 'id'
@@ -300,8 +300,16 @@ export function ProjectsPanel({
                 {filtered.map((prj) => (
                   <tr
                     key={prj.id}
+                    tabIndex={0}
+                    aria-selected={selected?.id === prj.id}
                     className={selected?.id === prj.id ? 'is-selected' : undefined}
                     onClick={() => onSelect(prj.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onSelect(prj.id)
+                      }
+                    }}
                   >
                     <td className="admin-mono">{prj.code}</td>
                     <td>

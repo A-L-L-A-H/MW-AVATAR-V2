@@ -4,7 +4,10 @@ import {
   buildCaloHeaders,
   createOpenAICompletionPayload,
   executeCaloCompletion,
+  executeCaloStream,
 } from '@/lib/calo-server'
+
+export const dynamic = 'force-dynamic'
 
 interface OpenAIMessage {
   role?: string
@@ -29,7 +32,14 @@ function extractPromptFromMessages(messages: unknown): string {
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    const parsed = await request.json()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json(
+        { error: { message: 'Invalid JSON request body.', type: 'invalid_request_error' } },
+        { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } },
+      )
+    }
+    body = parsed as Record<string, unknown>
   } catch {
     return NextResponse.json(
       { error: { message: 'Invalid JSON request body.', type: 'invalid_request_error' } },
@@ -44,6 +54,45 @@ export async function POST(request: NextRequest) {
     extractPromptFromMessages(body.messages) ||
     (typeof body.prompt === 'string' ? body.prompt.trim() : '')
   const simulateOutage = body.simulate_outage === true
+  const wantStream = body.stream === true
+
+  if (wantStream) {
+    const streamResult = await executeCaloStream(
+      {
+        guestKey,
+        aliasId: model,
+        prompt,
+        simulateOutage,
+      },
+      request.signal,
+    )
+
+    if (!streamResult.ok) {
+      return NextResponse.json(
+        {
+          error: {
+            message: streamResult.error,
+            type: streamResult.status === 429 ? 'rate_limit_error' : 'api_error',
+            code: streamResult.code,
+          },
+        },
+        {
+          status: streamResult.status,
+          headers: buildCaloHeaders(streamResult.quota, { mode: streamResult.mode }),
+        },
+      )
+    }
+
+    return new Response(streamResult.stream, {
+      status: 200,
+      headers: {
+        ...streamResult.headers,
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      },
+    })
+  }
 
   const result = await executeCaloCompletion({
     guestKey,

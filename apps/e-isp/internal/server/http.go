@@ -35,6 +35,8 @@ func NewHandler(ledger *eisp.Ledger, radar *radarclient.Client, apiToken string)
 	h.mux.HandleFunc("/api/v1/eisp/sync", h.handleSync)
 	h.mux.HandleFunc("/api/v1/eisp/invoices/generate", h.handleGenerateInvoices)
 	h.mux.HandleFunc("/api/v1/eisp/qris", h.handleQris)
+	h.mux.HandleFunc("/api/v1/eisp/cash/pay", h.handleCashPay)
+	h.mux.HandleFunc("/api/v1/eisp/cash/settle", h.handleCashSettle)
 	h.mux.HandleFunc("/api/v1/eisp/execute", h.handleExecute)
 	h.mux.HandleFunc("/api/v1/eisp/script", h.handleScript)
 	return h
@@ -167,7 +169,7 @@ func (h *Handler) handleQris(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(req.Mode, "resolve") || req.RefID != "" {
 		session, autoJob, snap, err := h.ledger.ResolveQrisSession(req.RefID, req.Outcome, now)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeDomainError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -179,13 +181,64 @@ func (h *Handler) handleQris(w http.ResponseWriter, r *http.Request) {
 	}
 	session, snap, err := h.ledger.CreateQrisSession(req.InvoiceID, now)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeDomainError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"session":  session,
 		"snapshot": snap,
 	})
+}
+
+func (h *Handler) handleCashPay(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !h.requireTokenIfConfigured(w, r) {
+		return
+	}
+	var req struct {
+		InvoiceID   string `json:"invoiceId"`
+		CollectedBy string `json:"collectedBy"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	inv, autoJob, snap, err := h.ledger.RecordCashPayment(req.InvoiceID, req.CollectedBy, time.Now().UTC())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"invoice":        inv,
+		"autoRestoreJob": autoJob,
+		"snapshot":       snap,
+	})
+}
+
+func (h *Handler) handleCashSettle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !h.requireTokenIfConfigured(w, r) {
+		return
+	}
+	var req struct {
+		TechnicianName string `json:"technicianName"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := h.ledger.SettleTechnicianCash(req.TechnicianName, time.Now().UTC())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) handleExecute(w http.ResponseWriter, r *http.Request) {
@@ -197,10 +250,11 @@ func (h *Handler) handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Mode         string `json:"mode"`
-		SubscriberID string `json:"subscriberId"`
-		Action       string `json:"action"`
-		ExecuteNow   bool   `json:"executeNow"`
+		Mode              string `json:"mode"`
+		SubscriberID      string `json:"subscriberId"`
+		Action            string `json:"action"`
+		ExecuteNow        bool   `json:"executeNow"`
+		ConfirmBatchToken string `json:"confirmBatchToken"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -208,16 +262,23 @@ func (h *Handler) handleExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	switch strings.ToLower(strings.TrimSpace(req.Mode)) {
+	case "preview-isolate-overdue":
+		preview, snap := h.ledger.PreviewIsolateOverdue(now)
+		writeJSON(w, http.StatusOK, map[string]any{"preview": preview, "snapshot": snap})
 	case "isolate-overdue":
-		count, snap := h.ledger.IsolateOverdueBatch(req.ExecuteNow, now)
-		writeJSON(w, http.StatusOK, map[string]any{"count": count, "snapshot": snap})
+		res, err := h.ledger.IsolateOverdueBatchSafe(req.ExecuteNow, req.ConfirmBatchToken, now)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
 	case "run-queue":
 		executed, snap := h.ledger.ExecuteQueuedJobs(now)
 		writeJSON(w, http.StatusOK, map[string]any{"executedCount": executed, "snapshot": snap})
 	default:
 		job, snap, err := h.ledger.QueueSubscriberAction(req.SubscriberID, req.Action, req.ExecuteNow, now)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeDomainError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job, "snapshot": snap})
@@ -253,4 +314,23 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeDomainError(w http.ResponseWriter, err error) {
+	var domErr *eisp.DomainError
+	if errors.As(err, &domErr) {
+		status := http.StatusBadRequest
+		switch domErr.Code {
+		case eisp.ErrCodeDuplicatePaymentConflict, eisp.ErrCodeStaleBatchSnapshot:
+			status = http.StatusConflict
+		case eisp.ErrCodeNotFound:
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{
+			"error": domErr.Message,
+			"code":  domErr.Code,
+		})
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
 }

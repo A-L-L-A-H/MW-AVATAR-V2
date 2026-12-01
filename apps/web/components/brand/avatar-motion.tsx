@@ -79,16 +79,24 @@ export function AvatarStageMotion({ children }: { children: React.ReactNode }) {
     setIntroState('playing')
     setBeatIndex(0)
 
-    const t1 = window.setTimeout(() => setBeatIndex(1), 260)
-    const t2 = window.setTimeout(() => setBeatIndex(2), 540)
-    const t3 = window.setTimeout(() => setIntroState('exiting'), 840)
-    const t4 = window.setTimeout(() => setIntroState('done'), 1420)
+    const t1 = window.setTimeout(() => setBeatIndex(1), 190)
+    const t2 = window.setTimeout(() => setBeatIndex(2), 390)
+    const t3 = window.setTimeout(() => setIntroState('exiting'), 590)
+    const t4 = window.setTimeout(() => setIntroState('done'), 940)
+
+    function onSkipKey(e: KeyboardEvent) {
+      if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
+        setIntroState('done')
+      }
+    }
+    window.addEventListener('keydown', onSkipKey)
 
     return () => {
       window.clearTimeout(t1)
       window.clearTimeout(t2)
       window.clearTimeout(t3)
       window.clearTimeout(t4)
+      window.removeEventListener('keydown', onSkipKey)
     }
   }, [reducedMotion])
 
@@ -105,7 +113,7 @@ export function AvatarStageMotion({ children }: { children: React.ReactNode }) {
 
     setSlashCount((c) => c + 1)
     setSlashActive(true)
-    const done = window.setTimeout(() => setSlashActive(false), 420)
+    const done = window.setTimeout(() => setSlashActive(false), 380)
     return () => window.clearTimeout(done)
   }, [pathname, reducedMotion])
 
@@ -113,7 +121,7 @@ export function AvatarStageMotion({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      {/* Wild First-Entry Split-Shutter Curtain */}
+      {/* Wild First-Entry Split-Shutter Curtain (click or ESC skips immediately) */}
       <AnimatePresence>
         {(introState === 'playing' || introState === 'exiting') && (
           <motion.div
@@ -121,8 +129,9 @@ export function AvatarStageMotion({ children }: { children: React.ReactNode }) {
             className="avatar-shutter-overlay"
             data-state={introState}
             aria-hidden="true"
+            onClick={() => setIntroState('done')}
             initial={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            exit={{ opacity: 0, transition: { duration: 0.1 } }}
           >
             {/* Top Merah Blade */}
             <motion.div

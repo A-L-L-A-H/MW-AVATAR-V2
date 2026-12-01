@@ -9,6 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Shield,
   X,
 } from 'lucide-react'
 import type { Locale } from '@/lib/i18n'
@@ -209,6 +210,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
 
   // Report state
   const [reportFormat, setReportFormat] = useState<ReportFormat>('markdown')
+  const [anonymizeReport, setAnonymizeReport] = useState(false)
   const [reportBody, setReportBody] = useState('')
   const [reportBusy, setReportBusy] = useState(false)
   const [copiedReport, setCopiedReport] = useState(false)
@@ -239,13 +241,42 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
     }
   }
 
+  function getRadarSandboxHeaders(extra?: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = { ...extra }
+    if (typeof window !== 'undefined') {
+      try {
+        let sid = window.sessionStorage.getItem('avatar_radar_sandbox_sid')
+        if (!sid) {
+          sid = `rdr_${Math.random().toString(36).slice(2, 12)}_${Date.now().toString(36)}`
+          window.sessionStorage.setItem('avatar_radar_sandbox_sid', sid)
+        }
+        headers['X-Avatar-Sandbox-Session'] = sid
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    return headers
+  }
+
+  function extractErrorText(errPayload: unknown, fallback: string): string {
+    if (typeof errPayload === 'string' && errPayload.trim()) return errPayload
+    if (errPayload && typeof errPayload === 'object' && 'message' in errPayload) {
+      const msg = (errPayload as { message?: unknown }).message
+      if (typeof msg === 'string' && msg.trim()) return msg
+    }
+    return fallback
+  }
+
   const fetchOverview = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/radar', { cache: 'no-store' })
+      const res = await fetch('/api/radar', {
+        cache: 'no-store',
+        headers: getRadarSandboxHeaders(),
+      })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to load RADAR telemetry.')
+      if (!res.ok) throw new Error(extractErrorText(data.error, 'Failed to load RADAR telemetry.'))
       setOverview(data.overview)
       setSource(data.source === 'go-daemon' ? 'go-daemon' : 'local-mirror')
     } catch (err) {
@@ -255,10 +286,15 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
     }
   }, [])
 
-  const fetchReport = useCallback(async (fmt: ReportFormat) => {
+  const fetchReport = useCallback(async (fmt: ReportFormat, anonymize: boolean) => {
     setReportBusy(true)
     try {
-      const res = await fetch(`/api/radar?report=${encodeURIComponent(fmt)}`, { cache: 'no-store' })
+      const qs = new URLSearchParams({ report: fmt })
+      if (anonymize) qs.set('anonymize', 'true')
+      const res = await fetch(`/api/radar?${qs.toString()}`, {
+        cache: 'no-store',
+        headers: getRadarSandboxHeaders(),
+      })
       const data = await res.json()
       if (res.ok && typeof data.body === 'string') {
         setReportBody(data.body)
@@ -274,9 +310,9 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     if (activeTab === 'report') {
-      void fetchReport(reportFormat)
+      void fetchReport(reportFormat, anonymizeReport)
     }
-  }, [activeTab, reportFormat, overview?.totalSignals, fetchReport])
+  }, [activeTab, reportFormat, anonymizeReport, overview?.totalSignals, fetchReport])
 
   async function handleReset() {
     setLoading(true)
@@ -284,11 +320,11 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
     try {
       const res = await fetch('/api/radar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getRadarSandboxHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ action: 'reset' }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Reset failed.')
+      if (!res.ok) throw new Error(extractErrorText(data.error, 'Reset failed.'))
       setOverview(data.overview)
       setSelectedDeviceId(null)
       setSelectedCategory(null)
@@ -320,7 +356,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
     try {
       const res = await fetch('/api/radar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getRadarSandboxHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'map-device',
           deviceId: editingDevice.id,
@@ -330,7 +366,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Could not save device mapping.')
+      if (!res.ok) throw new Error(extractErrorText(data.error, 'Could not save device mapping.'))
       setOverview(data.overview)
       setEditingDevice(null)
     } catch (err) {
@@ -356,7 +392,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
     try {
       const res = await fetch('/api/radar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getRadarSandboxHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'ingest',
           router: routerName.trim() || 'rb5009-workshop',
@@ -364,7 +400,7 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Ingest failed.')
+      if (!res.ok) throw new Error(extractErrorText(data.error, 'Ingest failed.'))
       const result = data.result as RadarIngestResult
       setOverview(data.overview)
       setIngestNotice(
@@ -392,11 +428,11 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
     try {
       const res = await fetch('/api/radar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getRadarSandboxHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ action: 'classify', domain: target }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Classification failed.')
+      if (!res.ok) throw new Error(extractErrorText(data.error, 'Classification failed.'))
       setClassifyResult(data.result as RadarClassificationResult)
     } catch (err) {
       setClassifyError(err instanceof Error ? err.message : 'Classification failed.')
@@ -419,11 +455,12 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
   function handleDownloadReport() {
     if (!reportBody) return
     const ext = reportFormat === 'markdown' ? 'md' : reportFormat
+    const suffix = anonymizeReport ? '-anonymized' : ''
     const blob = new Blob([reportBody], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `radar-usage-report.${ext}`
+    link.download = `radar-usage-report${suffix}.${ext}`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -911,6 +948,21 @@ export function RadarWorkbench({ locale }: { locale: Locale }) {
                           {fmt.toUpperCase()}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        aria-pressed={anonymizeReport}
+                        className={`radar-btn radar-btn-sm ${anonymizeReport ? 'radar-btn-acid' : ''}`}
+                        onClick={() => setAnonymizeReport((prev) => !prev)}
+                      >
+                        <Shield size={13} />
+                        {locale === 'id'
+                          ? anonymizeReport
+                            ? 'Privasi: Anonim Aktif'
+                            : 'Anonimkan Identitas'
+                          : anonymizeReport
+                            ? 'Privacy: Anonymized'
+                            : 'Anonymize Identities'}
+                      </button>
                     </div>
                     <div className="radar-wb-btn-row">
                       <button type="button" className="radar-btn radar-btn-sm" onClick={() => void handleCopyReport()}>

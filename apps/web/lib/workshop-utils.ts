@@ -242,8 +242,10 @@ export const RADAR_SCENARIO_PRESETS: readonly RadarScenarioPreset[] = [
 ] as const
 
 /**
- * Strictly validates RADAR_API_URL to prevent SSRF toward cloud metadata endpoints
- * or malformed credentialed URLs.
+ * Strictly validates RADAR_API_URL / EISP_API_URL / CALO_API_URL to prevent SSRF
+ * toward cloud instance metadata endpoints, unspecified addresses, or credentialed URLs.
+ * Note: RFC1918 LAN and loopback (127.0.0.1/localhost) remain intentionally permitted
+ * because RADAR/E-ISP Go daemons run locally alongside the workshop web console via server env.
  */
 export function validateRadarDaemonUrl(raw: string | undefined): string | null {
   const trimmed = raw?.trim()
@@ -256,15 +258,31 @@ export function validateRadarDaemonUrl(raw: string | undefined): string | null {
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
     if (!host) return null
 
-    // Block well-known cloud instance metadata endpoints & link-local metadata ranges
+    // Block cloud metadata hosts, unspecified bind addresses, and IPv4/IPv6 link-local ranges
     const blockedHosts = new Set([
+      '0.0.0.0',
+      '::',
+      '0:0:0:0:0:0:0:0',
       '169.254.169.254',
       '169.254.170.2',
       'metadata.google.internal',
       'metadata.goog',
       'fd00:ec2::254',
     ])
-    if (blockedHosts.has(host) || host.startsWith('169.254.')) {
+
+    const isBlockedPrefix =
+      host.startsWith('169.254.') ||
+      host.startsWith('fe80:') ||
+      host.startsWith('fe8') ||
+      host.startsWith('fe9') ||
+      host.startsWith('fea') ||
+      host.startsWith('feb') ||
+      host.startsWith('::ffff:169.254.') ||
+      host.startsWith('::ffff:a9fe:') ||
+      host === '::ffff:0.0.0.0' ||
+      host === '::ffff:0:0'
+
+    if (blockedHosts.has(host) || isBlockedPrefix) {
       return null
     }
 
@@ -272,4 +290,37 @@ export function validateRadarDaemonUrl(raw: string | undefined): string | null {
   } catch {
     return null
   }
+}
+
+export interface QuickJumpRoute {
+  code: string
+  label: string
+  href: string
+  group: string
+  keywords?: readonly string[]
+}
+
+/**
+ * Pure, case-insensitive instant filter for the AVATAR `/` Workshop Index Palette.
+ */
+export function filterQuickRoutes(
+  routes: readonly QuickJumpRoute[],
+  rawQuery: string,
+): QuickJumpRoute[] {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return [...routes]
+
+  const tokens = q.split(/\s+/).filter(Boolean)
+  return routes.filter((route) => {
+    const haystack = [
+      route.code,
+      route.label,
+      route.group,
+      route.href,
+      ...(route.keywords ?? []),
+    ]
+      .join(' ')
+      .toLowerCase()
+    return tokens.every((tok) => haystack.includes(tok))
+  })
 }

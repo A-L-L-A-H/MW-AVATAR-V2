@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { extractSandboxSessionKey } from '@/lib/api-kit'
 import {
+  anonymizeRadarOverview,
   buildRadarOverview,
   classifyDomain,
   createSeedDataset,
@@ -7,13 +9,19 @@ import {
   parseMikrotikLines,
   type RadarDevice,
   type RadarObservation,
+  type RadarOverview,
 } from '@/lib/radar-engine'
 import { validateRadarDaemonUrl } from '@/lib/workshop-utils'
+import { getRequestClientKey, radarWriteRateLimiter } from '@/lib/security/rate-limit'
+
+export const dynamic = 'force-dynamic'
 
 const MAX_INGEST_LINES = 500
 const MAX_LABEL_LENGTH = 80
 const MAX_DOMAIN_LENGTH = 253
 const MAX_STORED_OBSERVATIONS = 2000
+const MAX_SANDBOX_SESSIONS = 200
+const SANDBOX_TTL_MS = 30 * 60 * 1000 // 30 minutes
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, max-age=0',
@@ -26,30 +34,66 @@ function jsonNoStore(body: unknown, status = 200) {
 interface LocalRadarState {
   devices: Map<string, RadarDevice>
   observations: RadarObservation[]
+  lastAccessedAt: number
 }
 
 const globalForRadar = globalThis as typeof globalThis & {
-  __avatarRadarState?: LocalRadarState
+  __avatarRadarSessions?: Map<string, LocalRadarState>
 }
 
-function getLocalState(): LocalRadarState {
-  if (!globalForRadar.__avatarRadarState) {
-    const seed = createSeedDataset(new Date())
-    globalForRadar.__avatarRadarState = {
-      devices: new Map(seed.devices.map((d) => [d.id, d])),
-      observations: seed.observations,
+function getSessionMap(): Map<string, LocalRadarState> {
+  if (!globalForRadar.__avatarRadarSessions) {
+    globalForRadar.__avatarRadarSessions = new Map()
+  }
+  return globalForRadar.__avatarRadarSessions
+}
+
+function pruneSessions(map: Map<string, LocalRadarState>, nowMs: number): void {
+  for (const [key, entry] of map.entries()) {
+    if (nowMs - entry.lastAccessedAt > SANDBOX_TTL_MS) {
+      map.delete(key)
     }
   }
-  return globalForRadar.__avatarRadarState
+  while (map.size > MAX_SANDBOX_SESSIONS) {
+    const oldest = map.keys().next().value
+    if (!oldest) break
+    map.delete(oldest)
+  }
 }
 
-function resetLocalState(): LocalRadarState {
-  const seed = createSeedDataset(new Date())
-  globalForRadar.__avatarRadarState = {
+function createFreshLocalState(nowMs = Date.now()): LocalRadarState {
+  const seed = createSeedDataset(new Date(nowMs))
+  return {
     devices: new Map(seed.devices.map((d) => [d.id, d])),
     observations: seed.observations,
+    lastAccessedAt: nowMs,
   }
-  return globalForRadar.__avatarRadarState
+}
+
+function getLocalState(sessionKey: string): LocalRadarState {
+  const nowMs = Date.now()
+  const map = getSessionMap()
+  pruneSessions(map, nowMs)
+  const existing = map.get(sessionKey)
+  if (existing) {
+    // Refresh LRU order
+    map.delete(sessionKey)
+    existing.lastAccessedAt = nowMs
+    map.set(sessionKey, existing)
+    return existing
+  }
+  const fresh = createFreshLocalState(nowMs)
+  map.set(sessionKey, fresh)
+  return fresh
+}
+
+function resetLocalState(sessionKey: string): LocalRadarState {
+  const nowMs = Date.now()
+  const map = getSessionMap()
+  const fresh = createFreshLocalState(nowMs)
+  map.delete(sessionKey)
+  map.set(sessionKey, fresh)
+  return fresh
 }
 
 async function tryGoDaemon(path: string, init?: RequestInit): Promise<Response | null> {
@@ -71,7 +115,9 @@ async function tryGoDaemon(path: string, init?: RequestInit): Promise<Response |
 }
 
 export async function GET(request: NextRequest) {
+  const sessionKey = extractSandboxSessionKey(request)
   const reportFormat = request.nextUrl.searchParams.get('report')?.trim().toLowerCase()
+  const anonymize = request.nextUrl.searchParams.get('anonymize') === 'true'
 
   if (reportFormat) {
     if (reportFormat !== 'json' && reportFormat !== 'csv' && reportFormat !== 'markdown') {
@@ -81,51 +127,88 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const daemonRes = await tryGoDaemon(`/api/v1/report?format=${encodeURIComponent(reportFormat)}`)
-    if (daemonRes && daemonRes.ok) {
-      const body = await daemonRes.text()
-      return jsonNoStore({
-        source: 'go-daemon',
-        format: reportFormat,
-        body,
-      })
+    if (anonymize) {
+      const daemonOverview = await tryGoDaemon('/api/v1/overview')
+      if (daemonOverview && daemonOverview.ok) {
+        const overview = (await daemonOverview.json()) as RadarOverview
+        const report = formatUsageReport(overview, reportFormat, { anonymize: true })
+        return jsonNoStore({
+          source: 'go-daemon',
+          format: reportFormat,
+          anonymized: true,
+          body: report.body,
+        })
+      }
+    } else {
+      const daemonRes = await tryGoDaemon(`/api/v1/report?format=${encodeURIComponent(reportFormat)}`)
+      if (daemonRes && daemonRes.ok) {
+        const body = await daemonRes.text()
+        return jsonNoStore({
+          source: 'go-daemon',
+          format: reportFormat,
+          anonymized: false,
+          body,
+        })
+      }
     }
 
-    const state = getLocalState()
+    const state = getLocalState(sessionKey)
     const overview = buildRadarOverview(
       Array.from(state.devices.values()),
       state.observations,
       new Date(),
       'radar-go-mirror',
     )
-    const report = formatUsageReport(overview, reportFormat)
+    const report = formatUsageReport(overview, reportFormat, { anonymize })
     return jsonNoStore({
       source: 'local-mirror',
       format: reportFormat,
+      anonymized: anonymize,
       body: report.body,
     })
   }
 
   const daemonRes = await tryGoDaemon('/api/v1/overview')
   if (daemonRes && daemonRes.ok) {
-    const overview = await daemonRes.json()
-    return jsonNoStore({ source: 'go-daemon', overview })
+    const rawOverview = (await daemonRes.json()) as RadarOverview
+    const overview = anonymize ? anonymizeRadarOverview(rawOverview) : rawOverview
+    return jsonNoStore({ source: 'go-daemon', anonymized: anonymize, overview })
   }
 
-  const state = getLocalState()
-  const overview = buildRadarOverview(
+  const state = getLocalState(sessionKey)
+  const rawOverview = buildRadarOverview(
     Array.from(state.devices.values()),
     state.observations,
     new Date(),
     'radar-go-mirror',
   )
-  return jsonNoStore({ source: 'local-mirror', overview })
+  const overview = anonymize ? anonymizeRadarOverview(rawOverview) : rawOverview
+  return jsonNoStore({ source: 'local-mirror', anonymized: anonymize, overview })
 }
 
 export async function POST(request: NextRequest) {
+  const sessionKey = extractSandboxSessionKey(request)
+  const rate = radarWriteRateLimiter.check(getRequestClientKey(request.headers))
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many RADAR workbench mutations. Pause a moment before retrying.' },
+      {
+        status: 429,
+        headers: {
+          ...NO_STORE_HEADERS,
+          'Retry-After': String(rate.retryAfterSeconds),
+        },
+      },
+    )
+  }
+
   let payload: Record<string, unknown>
   try {
-    payload = (await request.json()) as Record<string, unknown>
+    const parsed = await request.json()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return jsonNoStore({ error: 'Invalid JSON request body.' }, 400)
+    }
+    payload = parsed as Record<string, unknown>
   } catch {
     return jsonNoStore({ error: 'Invalid JSON request body.' }, 400)
   }
@@ -198,7 +281,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const state = getLocalState()
+    const state = getLocalState(sessionKey)
     let newDevices = 0
 
     for (const dev of batch.devices) {
@@ -307,7 +390,7 @@ export async function POST(request: NextRequest) {
       return jsonNoStore({ source: 'go-daemon', ...data })
     }
 
-    const state = getLocalState()
+    const state = getLocalState(sessionKey)
     const existing = state.devices.get(deviceId)
     if (!existing) {
       return jsonNoStore({ error: 'Device not found.' }, 404)
@@ -334,7 +417,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (action === 'reset') {
-    const state = resetLocalState()
+    const state = resetLocalState(sessionKey)
     const overview = buildRadarOverview(
       Array.from(state.devices.values()),
       state.observations,

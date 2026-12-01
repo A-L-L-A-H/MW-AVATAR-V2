@@ -1,8 +1,12 @@
 import type {
   AdminActor,
+  AdminProfile,
+  AdminProfileUpsertInput,
+  ConvertInquiryResult,
   Inquiry,
   InquiryNote,
   InquiryNoteCreateInput,
+  InquiryPublicStatus,
   InquiryQueryFilter,
   InquiryUpdateInput,
   Project,
@@ -35,17 +39,31 @@ export interface Repository<
   delete(id: string): Promise<void>
 }
 
+export interface AdminRepository {
+  listAdmins(): Promise<AdminProfile[]>
+  upsertAdmin(input: AdminProfileUpsertInput, actor: AdminActor): Promise<AdminProfile>
+  setAdminActive(uid: string, active: boolean, actor: AdminActor): Promise<void>
+}
+
 /**
- * Specialized repository contract for inquiries and their private internal notes.
- * Extends the generic CRUD `Repository` with convenience domain operations.
+ * Specialized repository contract for inquiries, private internal notes,
+ * zero-PII public status shadows, and atomic project conversion.
  */
 export interface InquiryRepository
   extends Repository<Inquiry, ValidatedPublicInquiry, InquiryUpdateInput, InquiryQueryFilter> {
-  createPublicInquiry(input: ValidatedPublicInquiry): Promise<{ id: string; referenceCode: string }>
+  createPublicInquiry(
+    input: ValidatedPublicInquiry,
+    lookupHash?: string,
+  ): Promise<{ id: string; referenceCode: string }>
+  getPublicStatusByHash(lookupHash: string): Promise<InquiryPublicStatus | null>
   listInquiries(filter?: InquiryQueryFilter): Promise<Inquiry[]>
   updateInquiry(id: string, patch: InquiryUpdateInput): Promise<void>
   archiveInquiry(id: string): Promise<void>
   deleteInquiry(id: string): Promise<void>
+  convertToProjectAtomically(
+    inquiry: Inquiry,
+    actor: AdminActor,
+  ): Promise<ConvertInquiryResult>
   listInquiryNotes(inquiryId: string): Promise<InquiryNote[]>
   addInquiryNote(
     inquiryId: string,
@@ -86,6 +104,7 @@ export interface ProjectRepository {
 
 export interface OperationsDataProvider {
   readonly providerName: DatabaseProviderName
+  readonly admins: AdminRepository
   readonly inquiries: InquiryRepository
   readonly projects: ProjectRepository
 }

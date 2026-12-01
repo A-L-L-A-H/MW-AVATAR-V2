@@ -16,7 +16,27 @@ import (
 )
 
 // Version identifies the standalone portable E-ISP binary.
-const Version = "0.1.0"
+const Version = "0.2.0"
+
+// DefaultQrisMdrBps is the standard 0.70% Indonesian QRIS merchant discount rate.
+const DefaultQrisMdrBps int64 = 70
+
+const (
+	ErrCodeNotFound                 = "NOT_FOUND"
+	ErrCodeDuplicatePaymentConflict = "DUPLICATE_PAYMENT_CONFLICT"
+	ErrCodeStaleBatchSnapshot       = "STALE_BATCH_SNAPSHOT"
+	ErrCodeInvalidInput             = "INVALID_INPUT"
+)
+
+// DomainError carries a structured error code for HTTP/CLI consumers.
+type DomainError struct {
+	Code    string
+	Message string
+}
+
+func (e *DomainError) Error() string {
+	return e.Message
+}
 
 // RouterNode represents a MikroTik router discovered via RADAR and billed by E-ISP.
 type RouterNode struct {
@@ -72,18 +92,24 @@ type Subscriber struct {
 
 // Invoice tracks a subscriber's periodic billing statement.
 type Invoice struct {
-	ID           string `json:"id"`
-	SubscriberID string `json:"subscriberId"`
-	Subscriber   string `json:"subscriber"`
-	Username     string `json:"username"`
-	RouterID     string `json:"routerId"`
-	RouterName   string `json:"routerName"`
-	Period       string `json:"period"` // YYYY-MM
-	AmountIDR    int64  `json:"amountIdr"`
-	DueDate      string `json:"dueDate"`
-	Status       string `json:"status"` // UNPAID | OVERDUE | PAID
-	PaidAt       string `json:"paidAt,omitempty"`
-	QrisRef      string `json:"qrisRef,omitempty"`
+	ID                string `json:"id"`
+	SubscriberID      string `json:"subscriberId"`
+	Subscriber        string `json:"subscriber"`
+	Username          string `json:"username"`
+	RouterID          string `json:"routerId"`
+	RouterName        string `json:"routerName"`
+	Period            string `json:"period"` // YYYY-MM
+	AmountIDR         int64  `json:"amountIdr"`
+	DueDate           string `json:"dueDate"`
+	Status            string `json:"status"` // UNPAID | OVERDUE | PAID
+	PaidAt            string `json:"paidAt,omitempty"`
+	QrisRef           string `json:"qrisRef,omitempty"`
+	PaymentMethod     string `json:"paymentMethod,omitempty"` // QRIS | CASH | TRANSFER
+	MdrFeeIDR         int64  `json:"mdrFeeIdr,omitempty"`
+	NetAmountIDR      int64  `json:"netAmountIdr,omitempty"`
+	CollectedBy       string `json:"collectedBy,omitempty"`
+	CashSettledAt     string `json:"cashSettledAt,omitempty"`
+	SettlementBatchID string `json:"settlementBatchId,omitempty"`
 }
 
 // QrisSession holds an EMVCo QRIS payment attempt for an invoice.
@@ -109,7 +135,7 @@ type ExecutionJob struct {
 	Username     string `json:"username"`
 	AccessType   string `json:"accessType"`
 	Action       string `json:"action"`  // ISOLATE | RESTORE | SYNC_PROFILE
-	Trigger      string `json:"trigger"` // MANUAL | AUTO_QRIS | BATCH_OVERDUE
+	Trigger      string `json:"trigger"` // MANUAL | AUTO_QRIS | AUTO_CASH | BATCH_OVERDUE
 	Command      string `json:"command"`
 	Status       string `json:"status"` // QUEUED | EXECUTED
 	CreatedAt    string `json:"createdAt"`
@@ -128,6 +154,48 @@ type Summary struct {
 	OverdueCount      int   `json:"overdueCount"`
 	QueuedJobsCount   int   `json:"queuedJobsCount"`
 	ExecutedJobsCount int   `json:"executedJobsCount"`
+	QrisCollectedIDR  int64 `json:"qrisCollectedIdr"`
+	CashCollectedIDR  int64 `json:"cashCollectedIdr"`
+	CashUnsettledIDR  int64 `json:"cashUnsettledIdr"`
+	TotalMdrFeeIDR    int64 `json:"totalMdrFeeIdr"`
+	NetCollectedIDR   int64 `json:"netCollectedIdr"`
+}
+
+// BatchIsolirSubscriber describes one subscriber staged for overdue batch isolation.
+type BatchIsolirSubscriber struct {
+	SubscriberID     string `json:"subscriberId"`
+	Name             string `json:"name"`
+	Username         string `json:"username"`
+	RouterName       string `json:"routerName"`
+	AccessType       string `json:"accessType"`
+	OverdueAmountIDR int64  `json:"overdueAmountIdr"`
+}
+
+// BatchIsolirPreview is the Phase-1 dry-run plan and inverse rollback pack for safe batch isolir.
+type BatchIsolirPreview struct {
+	BatchSnapshotToken  string                  `json:"batchSnapshotToken"`
+	AffectedCount       int                     `json:"affectedCount"`
+	AffectedSubscribers []BatchIsolirSubscriber `json:"affectedSubscribers"`
+	ForwardScript       string                  `json:"forwardScript"`
+	RollbackScript      string                  `json:"rollbackScript"`
+	GeneratedAt         string                  `json:"generatedAt"`
+}
+
+// BatchIsolirResult is returned after Phase-2 batch isolation executes or queues safely.
+type BatchIsolirResult struct {
+	Count              int      `json:"count"`
+	BatchSnapshotToken string   `json:"batchSnapshotToken"`
+	RollbackScript     string   `json:"rollbackScript"`
+	Snapshot           Snapshot `json:"snapshot"`
+}
+
+// CashSettlementResult is returned when a field technician settles collected cash.
+type CashSettlementResult struct {
+	TechnicianName    string   `json:"technicianName"`
+	SettledCount      int      `json:"settledCount"`
+	SettledAmountIDR  int64    `json:"settledAmountIdr"`
+	SettlementBatchID *string  `json:"settlementBatchId"`
+	Snapshot          Snapshot `json:"snapshot"`
 }
 
 // Snapshot is the complete portable E-ISP state returned over HTTP & CLI.
@@ -498,19 +566,53 @@ func (l *Ledger) CreateQrisSession(invoiceID string, now time.Time) (QrisSession
 	return session, l.snapshotLocked(now), nil
 }
 
+// CalculateMdrFee computes rounded MDR fee and net settlement amount in IDR.
+func CalculateMdrFee(amountIDR, mdrRateBps int64) (int64, int64) {
+	if amountIDR < 0 {
+		amountIDR = 0
+	}
+	if mdrRateBps < 0 {
+		mdrRateBps = 0
+	}
+	if mdrRateBps > 1000 {
+		mdrRateBps = 1000
+	}
+	mdrFee := (amountIDR*mdrRateBps + 5000) / 10000
+	net := amountIDR - mdrFee
+	if net < 0 {
+		net = 0
+	}
+	return mdrFee, net
+}
+
 // ResolveQrisSession confirms or fails a QRIS session.
-// On PAID, if the subscriber is currently ISOLATED, an AUTO_QRIS RESTORE job is executed immediately.
+// On PAID, records MDR/net settlement, rejects duplicate payments on already-settled invoices,
+// and triggers an immediate AUTO_QRIS RESTORE job when the subscriber is ISOLATED.
 func (l *Ledger) ResolveQrisSession(refID, outcome string, now time.Time) (QrisSession, *ExecutionJob, Snapshot, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	session, ok := l.qris[refID]
 	if !ok {
-		return QrisSession{}, nil, l.snapshotLocked(now), errors.New("qris session not found")
+		return QrisSession{}, nil, l.snapshotLocked(now), &DomainError{Code: ErrCodeNotFound, Message: "qris session not found"}
 	}
 	norm := strings.ToUpper(strings.TrimSpace(outcome))
 	if norm != "PAID" && norm != "FAILED" && norm != "EXPIRED" {
-		return QrisSession{}, nil, l.snapshotLocked(now), errors.New("outcome must be PAID, FAILED, or EXPIRED")
+		return QrisSession{}, nil, l.snapshotLocked(now), &DomainError{Code: ErrCodeInvalidInput, Message: "outcome must be PAID, FAILED, or EXPIRED"}
+	}
+
+	if inv, exists := l.invoices[session.InvoiceID]; exists && norm == "PAID" && inv.Status == "PAID" {
+		if inv.QrisRef == refID && session.Status == "PAID" {
+			return session, nil, l.snapshotLocked(now), nil
+		}
+		method := inv.PaymentMethod
+		if method == "" {
+			method = "QRIS"
+		}
+		return QrisSession{}, nil, l.snapshotLocked(now), &DomainError{
+			Code:    ErrCodeDuplicatePaymentConflict,
+			Message: fmt.Sprintf("invoice %s is already settled via %s; duplicate payment rejected", inv.ID, method),
+		}
 	}
 
 	ts := now.UTC().Format(time.RFC3339)
@@ -521,8 +623,12 @@ func (l *Ledger) ResolveQrisSession(refID, outcome string, now time.Time) (QrisS
 	var autoJob *ExecutionJob
 	if norm == "PAID" {
 		if inv, exists := l.invoices[session.InvoiceID]; exists {
+			mdrFee, netAmt := CalculateMdrFee(inv.AmountIDR, DefaultQrisMdrBps)
 			inv.Status = "PAID"
 			inv.PaidAt = ts
+			inv.PaymentMethod = "QRIS"
+			inv.MdrFeeIDR = mdrFee
+			inv.NetAmountIDR = netAmt
 			l.invoices[inv.ID] = inv
 		}
 		if sub, exists := l.subscribers[session.SubscriberID]; exists && sub.Status == "ISOLATED" {
@@ -535,6 +641,118 @@ func (l *Ledger) ResolveQrisSession(refID, outcome string, now time.Time) (QrisS
 	return session, autoJob, l.snapshotLocked(now), nil
 }
 
+// RecordCashPayment records an offline technician cash collection ("Bayar Tunai")
+// with terminal PAID duplicate guard and automatic line restoration if isolated.
+func (l *Ledger) RecordCashPayment(invoiceID, collectedBy string, now time.Time) (Invoice, *ExecutionJob, Snapshot, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	tech := strings.TrimSpace(collectedBy)
+	if len(tech) > 80 {
+		tech = tech[:80]
+	}
+	if len(tech) < 2 {
+		return Invoice{}, nil, l.snapshotLocked(now), &DomainError{
+			Code:    ErrCodeInvalidInput,
+			Message: "technician collector name must be at least 2 characters",
+		}
+	}
+
+	inv, ok := l.invoices[invoiceID]
+	if !ok {
+		return Invoice{}, nil, l.snapshotLocked(now), &DomainError{
+			Code:    ErrCodeNotFound,
+			Message: fmt.Sprintf("invoice %s not found", invoiceID),
+		}
+	}
+	if inv.Status == "PAID" {
+		method := inv.PaymentMethod
+		if method == "" {
+			method = "QRIS"
+		}
+		return Invoice{}, nil, l.snapshotLocked(now), &DomainError{
+			Code:    ErrCodeDuplicatePaymentConflict,
+			Message: fmt.Sprintf("invoice %s is already paid (%s); cannot record duplicate cash payment", inv.ID, method),
+		}
+	}
+
+	ts := now.UTC().Format(time.RFC3339)
+	inv.Status = "PAID"
+	inv.PaidAt = ts
+	inv.PaymentMethod = "CASH"
+	inv.MdrFeeIDR = 0
+	inv.NetAmountIDR = inv.AmountIDR
+	inv.CollectedBy = tech
+	inv.CashSettledAt = ""
+	inv.SettlementBatchID = ""
+	l.invoices[inv.ID] = inv
+
+	var autoJob *ExecutionJob
+	if sub, exists := l.subscribers[inv.SubscriberID]; exists && sub.Status == "ISOLATED" {
+		job := l.enqueueActionLocked(sub, "RESTORE", "AUTO_CASH", true, now)
+		autoJob = &job
+	}
+
+	_ = l.saveLocked()
+	return inv, autoJob, l.snapshotLocked(now), nil
+}
+
+// SettleTechnicianCash marks all unsettled CASH invoices collected by a technician as settled.
+// Strictly idempotent: calling twice yields SettledCount == 0 on the second call.
+func (l *Ledger) SettleTechnicianCash(technicianName string, now time.Time) (CashSettlementResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	tech := strings.TrimSpace(technicianName)
+	if len(tech) < 2 {
+		return CashSettlementResult{Snapshot: l.snapshotLocked(now)}, &DomainError{
+			Code:    ErrCodeInvalidInput,
+			Message: "technician name is required to settle cash",
+		}
+	}
+
+	targetIDs := make([]string, 0)
+	for id, inv := range l.invoices {
+		if inv.Status == "PAID" && inv.PaymentMethod == "CASH" && inv.CashSettledAt == "" &&
+			strings.EqualFold(strings.TrimSpace(inv.CollectedBy), tech) {
+			targetIDs = append(targetIDs, id)
+		}
+	}
+	sort.Strings(targetIDs)
+
+	if len(targetIDs) == 0 {
+		return CashSettlementResult{
+			TechnicianName:    tech,
+			SettledCount:      0,
+			SettledAmountIDR:  0,
+			SettlementBatchID: nil,
+			Snapshot:          l.snapshotLocked(now),
+		}, nil
+	}
+
+	l.seq++
+	ts := now.UTC().Format(time.RFC3339)
+	batchID := fmt.Sprintf("SET-%s-%03d", now.UTC().Format("20060102"), l.seq)
+	var settledAmount int64
+	for _, id := range targetIDs {
+		inv := l.invoices[id]
+		inv.CashSettledAt = ts
+		inv.SettlementBatchID = batchID
+		l.invoices[id] = inv
+		settledAmount += inv.AmountIDR
+	}
+
+	_ = l.saveLocked()
+	batchCopy := batchID
+	return CashSettlementResult{
+		TechnicianName:    tech,
+		SettledCount:      len(targetIDs),
+		SettledAmountIDR:  settledAmount,
+		SettlementBatchID: &batchCopy,
+		Snapshot:          l.snapshotLocked(now),
+	}, nil
+}
+
 // QueueSubscriberAction enqueues (and optionally executes immediately) a router action for one subscriber.
 func (l *Ledger) QueueSubscriberAction(subscriberID, action string, executeNow bool, now time.Time) (ExecutionJob, Snapshot, error) {
 	l.mu.Lock()
@@ -542,11 +760,11 @@ func (l *Ledger) QueueSubscriberAction(subscriberID, action string, executeNow b
 
 	sub, ok := l.subscribers[subscriberID]
 	if !ok {
-		return ExecutionJob{}, l.snapshotLocked(now), errors.New("subscriber not found")
+		return ExecutionJob{}, l.snapshotLocked(now), &DomainError{Code: ErrCodeNotFound, Message: "subscriber not found"}
 	}
 	norm := strings.ToUpper(strings.TrimSpace(action))
 	if norm != "ISOLATE" && norm != "RESTORE" && norm != "SYNC_PROFILE" {
-		return ExecutionJob{}, l.snapshotLocked(now), errors.New("action must be ISOLATE, RESTORE, or SYNC_PROFILE")
+		return ExecutionJob{}, l.snapshotLocked(now), &DomainError{Code: ErrCodeInvalidInput, Message: "action must be ISOLATE, RESTORE, or SYNC_PROFILE"}
 	}
 
 	job := l.enqueueActionLocked(sub, norm, "MANUAL", executeNow, now)
@@ -554,29 +772,138 @@ func (l *Ledger) QueueSubscriberAction(subscriberID, action string, executeNow b
 	return job, l.snapshotLocked(now), nil
 }
 
-// IsolateOverdueBatch queues (and optionally runs) ISOLATE jobs for all ACTIVE subscribers with OVERDUE invoices.
-func (l *Ledger) IsolateOverdueBatch(executeNow bool, now time.Time) (int, Snapshot) {
+type overdueTarget struct {
+	sub              Subscriber
+	plan             BillingPlan
+	overdueAmountIDR int64
+}
+
+func (l *Ledger) eligibleOverdueTargetsLocked() []overdueTarget {
+	overdueTotals := make(map[string]int64)
+	for _, inv := range l.invoices {
+		if inv.Status == "OVERDUE" {
+			overdueTotals[inv.SubscriberID] += inv.AmountIDR
+		}
+	}
+	targets := make([]overdueTarget, 0, len(overdueTotals))
+	for subID, overdueAmt := range overdueTotals {
+		sub, ok := l.subscribers[subID]
+		if !ok || sub.Status == "ISOLATED" || overdueAmt <= 0 {
+			continue
+		}
+		plan, ok := l.plans[sub.PlanID]
+		if !ok {
+			plan = l.findPlanByProfileLocked("pppoe-20m")
+		}
+		targets = append(targets, overdueTarget{
+			sub:              sub,
+			plan:             plan,
+			overdueAmountIDR: overdueAmt,
+		})
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].sub.ID < targets[j].sub.ID })
+	return targets
+}
+
+func computeOverdueBatchToken(targets []overdueTarget) string {
+	parts := make([]string, 0, len(targets))
+	for _, t := range targets {
+		parts = append(parts, fmt.Sprintf("%s:%s:%d", t.sub.ID, t.sub.Username, t.overdueAmountIDR))
+	}
+	canonical := strings.Join(parts, "|")
+	var hash uint32 = 2166136261
+	for i := 0; i < len(canonical); i++ {
+		hash ^= uint32(canonical[i])
+		hash *= 16777619
+	}
+	return fmt.Sprintf("batch_%d_%08x", len(targets), hash)
+}
+
+func (l *Ledger) previewIsolateOverdueLocked(now time.Time) BatchIsolirPreview {
+	targets := l.eligibleOverdueTargetsLocked()
+	token := computeOverdueBatchToken(targets)
+	ts := now.UTC().Format(time.RFC3339)
+
+	var fwd strings.Builder
+	fwd.WriteString("# AVATAR E-ISP — Batch Isolir DRY-RUN Forward Script\n")
+	fwd.WriteString(fmt.Sprintf("# Snapshot Token: %s | Generated: %s\n", token, ts))
+	fwd.WriteString(fmt.Sprintf("# Affected Subscribers: %d\n\n", len(targets)))
+
+	var rb strings.Builder
+	rb.WriteString("# AVATAR E-ISP — rollback-restore.rsc (Inverse Safety Restore Pack)\n")
+	rb.WriteString(fmt.Sprintf("# Snapshot Token: %s | Generated: %s\n", token, ts))
+	rb.WriteString(fmt.Sprintf("# Run this script to immediately restore all %d accounts from this batch.\n\n", len(targets)))
+
+	affected := make([]BatchIsolirSubscriber, 0, len(targets))
+	for _, t := range targets {
+		fwd.WriteString(fmt.Sprintf("# ISOLATE %s (%s) @ %s\n", t.sub.Name, t.sub.Username, t.sub.RouterName))
+		fwd.WriteString(BuildRouterOSCommand(t.sub.Username, t.sub.AccessType, "ISOLATE", t.plan.Profile, t.plan.IsolateProfile) + "\n\n")
+
+		rb.WriteString(fmt.Sprintf("# ROLLBACK RESTORE %s (%s) @ %s\n", t.sub.Name, t.sub.Username, t.sub.RouterName))
+		rb.WriteString(BuildRouterOSCommand(t.sub.Username, t.sub.AccessType, "RESTORE", t.plan.Profile, t.plan.IsolateProfile) + "\n\n")
+
+		affected = append(affected, BatchIsolirSubscriber{
+			SubscriberID:     t.sub.ID,
+			Name:             t.sub.Name,
+			Username:         t.sub.Username,
+			RouterName:       t.sub.RouterName,
+			AccessType:       t.sub.AccessType,
+			OverdueAmountIDR: t.overdueAmountIDR,
+		})
+	}
+
+	return BatchIsolirPreview{
+		BatchSnapshotToken:  token,
+		AffectedCount:       len(targets),
+		AffectedSubscribers: affected,
+		ForwardScript:       strings.TrimRight(fwd.String(), "\n"),
+		RollbackScript:      strings.TrimRight(rb.String(), "\n"),
+		GeneratedAt:         ts,
+	}
+}
+
+// PreviewIsolateOverdue runs Phase-1 Dry-Run without mutating subscriber or job state.
+func (l *Ledger) PreviewIsolateOverdue(now time.Time) (BatchIsolirPreview, Snapshot) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.previewIsolateOverdueLocked(now), l.snapshotLocked(now)
+}
+
+// IsolateOverdueBatchSafe runs Phase-2 batch isolation with optional stale-snapshot token verification.
+func (l *Ledger) IsolateOverdueBatchSafe(executeNow bool, confirmBatchToken string, now time.Time) (BatchIsolirResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	overdueSubs := make(map[string]bool)
-	for _, inv := range l.invoices {
-		if inv.Status == "OVERDUE" {
-			overdueSubs[inv.SubscriberID] = true
+	preview := l.previewIsolateOverdueLocked(now)
+	token := strings.TrimSpace(confirmBatchToken)
+	if token != "" && token != preview.BatchSnapshotToken {
+		return BatchIsolirResult{Snapshot: l.snapshotLocked(now)}, &DomainError{
+			Code: ErrCodeStaleBatchSnapshot,
+			Message: fmt.Sprintf(
+				"overdue billing state changed since dry-run preview (expected %s, received %s); batch aborted to protect recently-paid subscribers",
+				preview.BatchSnapshotToken,
+				token,
+			),
 		}
 	}
 
-	count := 0
-	for subID := range overdueSubs {
-		sub, ok := l.subscribers[subID]
-		if !ok || sub.Status == "ISOLATED" {
-			continue
-		}
-		l.enqueueActionLocked(sub, "ISOLATE", "BATCH_OVERDUE", executeNow, now)
-		count++
+	targets := l.eligibleOverdueTargetsLocked()
+	for _, t := range targets {
+		l.enqueueActionLocked(t.sub, "ISOLATE", "BATCH_OVERDUE", executeNow, now)
 	}
 	_ = l.saveLocked()
-	return count, l.snapshotLocked(now)
+	return BatchIsolirResult{
+		Count:              len(targets),
+		BatchSnapshotToken: preview.BatchSnapshotToken,
+		RollbackScript:     preview.RollbackScript,
+		Snapshot:           l.snapshotLocked(now),
+	}, nil
+}
+
+// IsolateOverdueBatch queues (and optionally runs) ISOLATE jobs for all ACTIVE subscribers with OVERDUE invoices.
+func (l *Ledger) IsolateOverdueBatch(executeNow bool, now time.Time) (int, Snapshot) {
+	res, _ := l.IsolateOverdueBatchSafe(executeNow, "", now)
+	return res.Count, res.Snapshot
 }
 
 // ExecuteQueuedJobs runs all pending portable jobs and updates subscriber statuses consistently.
@@ -711,11 +1038,29 @@ func (l *Ledger) snapshotLocked(now time.Time) Snapshot {
 	sort.Slice(subs, func(i, j int) bool { return subs[i].ID < subs[j].ID })
 
 	invs := make([]Invoice, 0, len(l.invoices))
-	var collected, outstanding int64
+	var collected, outstanding, qrisCollected, cashCollected, cashUnsettled, totalMdr, netCollected int64
 	overdueCount := 0
 	for _, inv := range l.invoices {
 		if inv.Status == "PAID" {
 			collected += inv.AmountIDR
+			mdr := inv.MdrFeeIDR
+			totalMdr += mdr
+			net := inv.NetAmountIDR
+			if net == 0 && inv.AmountIDR > 0 {
+				net = inv.AmountIDR - mdr
+				if net < 0 {
+					net = 0
+				}
+			}
+			netCollected += net
+			if inv.PaymentMethod == "CASH" {
+				cashCollected += inv.AmountIDR
+				if inv.CashSettledAt == "" {
+					cashUnsettled += inv.AmountIDR
+				}
+			} else {
+				qrisCollected += inv.AmountIDR
+			}
 		} else {
 			outstanding += inv.AmountIDR
 			if inv.Status == "OVERDUE" {
@@ -756,6 +1101,11 @@ func (l *Ledger) snapshotLocked(now time.Time) Snapshot {
 			OverdueCount:      overdueCount,
 			QueuedJobsCount:   queuedJobs,
 			ExecutedJobsCount: execJobs,
+			QrisCollectedIDR:  qrisCollected,
+			CashCollectedIDR:  cashCollected,
+			CashUnsettledIDR:  cashUnsettled,
+			TotalMdrFeeIDR:    totalMdr,
+			NetCollectedIDR:   netCollected,
 		},
 		Routers:     routers,
 		Plans:       plans,

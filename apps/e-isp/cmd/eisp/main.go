@@ -162,6 +162,8 @@ func runIsolateOverdue(args []string) error {
 	fs := flag.NewFlagSet("isolate-overdue", flag.ContinueOnError)
 	dataFile := fs.String("data", os.Getenv("EISP_DATA_FILE"), "portable E-ISP JSON ledger file")
 	executeNow := fs.Bool("execute", false, "mark RouterOS jobs as executed immediately")
+	dryRun := fs.Bool("dry-run", false, "preview affected subscribers, snapshot token, and rollback script without mutating state")
+	confirmToken := fs.String("confirm-token", "", "optional batchSnapshotToken from --dry-run to guard against stale state")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -169,8 +171,17 @@ func runIsolateOverdue(args []string) error {
 	if err != nil {
 		return err
 	}
-	count, _ := ledger.IsolateOverdueBatch(*executeNow, time.Now().UTC())
-	fmt.Printf("E-ISP queued %d overdue isolation job(s) (executed=%v)\n", count, *executeNow)
+	if *dryRun {
+		preview, _ := ledger.PreviewIsolateOverdue(time.Now().UTC())
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(preview)
+	}
+	res, err := ledger.IsolateOverdueBatchSafe(*executeNow, *confirmToken, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("E-ISP queued %d overdue isolation job(s) (executed=%v, token=%s)\n", res.Count, *executeNow, res.BatchSnapshotToken)
 	return nil
 }
 
@@ -210,7 +221,7 @@ Usage:
   eisp serve           [--addr 127.0.0.1:8788] [--radar http://127.0.0.1:8787] [--data ./data/eisp-ledger.json]
   eisp sync            [--radar http://127.0.0.1:8787] [--radar-data ./data/radar-state.json] [--data ./data/eisp-ledger.json]
   eisp bill            [--period YYYY-MM] [--data ./data/eisp-ledger.json]
-  eisp isolate-overdue [--execute] [--data ./data/eisp-ledger.json]
+  eisp isolate-overdue [--dry-run] [--confirm-token TOKEN] [--execute] [--data ./data/eisp-ledger.json]
   eisp script          [--data ./data/eisp-ledger.json]
   eisp status          [--data ./data/eisp-ledger.json]
   eisp version`)

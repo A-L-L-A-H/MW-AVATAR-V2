@@ -22,8 +22,8 @@ test('CALO_ALIASES defines all 5 tongkrongan aliases including penipu-halu satir
 
   const satire = findCaloAlias('penipu-halu')
   assert.ok(satire)
-  assert.equal(satire.primaryUpstream, 'gemini-4-hydrogen')
-  assert.equal(satire.fallbackUpstream, 'gemini-3.1-flash-lite')
+  assert.equal(satire.moeLaneId, 'moe-audit-05')
+  assert.equal(satire.moeFallbackLaneId, 'moe-failover-standby')
   assert.equal(satire.thinkingHigh, true)
   assert.match(satire.systemInstruction, /ANTI-TIPU|JUJUR/i)
 })
@@ -81,16 +81,19 @@ test('CaloRateLimiter enforces daily cap and resets across UTC day boundary', ()
   assert.equal(freshDay.quota.dailyRemaining, 2)
 })
 
-test('buildSimulatedCaloReply labels simulator and failover state transparently', () => {
+test('buildSimulatedCaloReply labels MoE preview and failover cleanly with zero vendor leaks', () => {
   const alias = findCaloAlias('penipu-halu')!
   const normal = buildSimulatedCaloReply(alias, 'Audit klaim AI 900% omzet', false, 'id')
-  assert.match(normal, /SIMULATOR/i)
+  assert.match(normal, /MoE/i)
   assert.match(normal, /penipu-halu/i)
-  assert.doesNotMatch(normal, /FAILOVER AKTIF/)
+  assert.match(normal, /moe-audit-05/)
+  assert.doesNotMatch(normal, /FAILOVER MoE AKTIF/)
+  assert.doesNotMatch(normal, /gemini|apps\/calo/i)
 
   const failover = buildSimulatedCaloReply(alias, 'Audit klaim AI 900% omzet', true, 'id')
-  assert.match(failover, /FAILOVER AKTIF/)
-  assert.match(failover, /gemini-3\.1-flash-lite/)
+  assert.match(failover, /FAILOVER MoE AKTIF/)
+  assert.match(failover, /moe-failover-standby/)
+  assert.doesNotMatch(failover, /gemini|apps\/calo/i)
 })
 
 test('buildCaloSnippets outputs valid OpenAI-compatible cURL, TS, and Python snippets', () => {

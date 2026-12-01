@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { apiErrorResponse, createRequestId, extractClientIp } from '@/lib/api-kit'
 import { CALO_ALIASES, normalizeGuestKey } from '@/lib/calo-engine'
 import {
   buildCaloHeaders,
@@ -7,8 +8,27 @@ import {
   getCaloStore,
   getRecentCaloTraces,
   mintServerGuestKey,
-  tryCaloGoDaemon,
+  mintServerGuestKeyWithIpCap,
 } from '@/lib/calo-server'
+
+export const dynamic = 'force-dynamic'
+
+const PUBLIC_CALO_ALIASES = CALO_ALIASES.map((alias) => ({
+  id: alias.id,
+  code: alias.code,
+  streetTitleId: alias.streetTitleId,
+  streetTitleEn: alias.streetTitleEn,
+  taglineId: alias.taglineId,
+  taglineEn: alias.taglineEn,
+  descriptionId: alias.descriptionId,
+  descriptionEn: alias.descriptionEn,
+  moeLaneId: alias.moeLaneId,
+  moeFallbackLaneId: alias.moeFallbackLaneId,
+  moeSpecialtyId: alias.moeSpecialtyId,
+  moeSpecialtyEn: alias.moeSpecialtyEn,
+  samplePromptsId: alias.samplePromptsId,
+  samplePromptsEn: alias.samplePromptsEn,
+}))
 
 export async function GET(request: NextRequest) {
   const rawKey = request.nextUrl.searchParams.get('key')
@@ -16,29 +36,13 @@ export async function GET(request: NextRequest) {
   const key = rawKey ? normalizeGuestKey(rawKey) : mintServerGuestKey().key
   const mode = getActiveCaloMode()
 
-  if (mode === 'go-daemon') {
-    const quotaRes = await tryCaloGoDaemon(`/v1/keys/quota?key=${encodeURIComponent(key)}`)
-    if (quotaRes && quotaRes.ok) {
-      const daemonQuota = await quotaRes.json().catch(() => null)
-      if (daemonQuota?.quota) {
-        return NextResponse.json(
-          {
-            mode: 'go-daemon',
-            aliases: CALO_ALIASES,
-            quota: daemonQuota.quota,
-            traces: getRecentCaloTraces(),
-          },
-          { headers: buildCaloHeaders(daemonQuota.quota, { mode: 'go-daemon' }) },
-        )
-      }
-    }
-  }
-
   const quota = store.limiter.inspect(key)
   return NextResponse.json(
     {
       mode,
-      aliases: CALO_ALIASES,
+      architecture: 'mixture-of-experts',
+      streaming: true,
+      aliases: PUBLIC_CALO_ALIASES,
       quota,
       traces: getRecentCaloTraces(),
     },
@@ -47,39 +51,32 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const requestId = createRequestId()
   let payload: Record<string, unknown>
   try {
-    payload = (await request.json()) as Record<string, unknown>
+    const parsed = await request.json()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return apiErrorResponse(400, 'bad_request', 'Invalid JSON request body.', { requestId })
+    }
+    payload = parsed as Record<string, unknown>
   } catch {
-    return NextResponse.json(
-      { error: 'Invalid JSON request body.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } },
-    )
+    return apiErrorResponse(400, 'bad_request', 'Invalid JSON request body.', { requestId })
   }
 
   const action = typeof payload.action === 'string' ? payload.action.trim() : 'chat'
-  const store = getCaloStore()
   const mode = getActiveCaloMode()
 
   if (action === 'mint-key') {
-    if (mode === 'go-daemon') {
-      const daemonRes = await tryCaloGoDaemon('/v1/keys/guest', { method: 'POST' })
-      if (daemonRes && daemonRes.ok) {
-        const data = await daemonRes.json().catch(() => null)
-        if (data?.key && data?.quota) {
-          return NextResponse.json(
-            {
-              mode: 'go-daemon',
-              key: data.key,
-              quota: data.quota,
-              traces: getRecentCaloTraces(),
-            },
-            { headers: buildCaloHeaders(data.quota, { mode: 'go-daemon' }) },
-          )
-        }
-      }
+    const clientIp = extractClientIp(request)
+    const minted = mintServerGuestKeyWithIpCap(clientIp)
+    if (!minted.ok) {
+      return apiErrorResponse(
+        429,
+        'rate_limit_exceeded',
+        `Guest key minting is capped at 3 keys per hour per IP. Retry in ${minted.retryAfterSeconds}s.`,
+        { retryAfterSeconds: minted.retryAfterSeconds, requestId },
+      )
     }
-    const minted = mintServerGuestKey()
     return NextResponse.json(
       {
         mode,
@@ -92,16 +89,11 @@ export async function POST(request: NextRequest) {
   }
 
   if (action === 'reset-key') {
-    const key = normalizeGuestKey(typeof payload.guestKey === 'string' ? payload.guestKey : '')
-    const quota = store.limiter.resetKey(key)
-    return NextResponse.json(
-      {
-        mode,
-        key: quota.key,
-        quota,
-        traces: getRecentCaloTraces(),
-      },
-      { headers: buildCaloHeaders(quota, { mode }) },
+    return apiErrorResponse(
+      410,
+      'endpoint_retired',
+      'Unauthenticated guest key quota reset has been retired to protect fair-use capacity.',
+      { requestId },
     )
   }
 
@@ -128,6 +120,7 @@ export async function POST(request: NextRequest) {
           mode: result.mode,
           quota: result.quota,
           traces: getRecentCaloTraces(),
+          requestId,
         },
         {
           status: result.status,
@@ -166,8 +159,5 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  return NextResponse.json(
-    { error: 'Unsupported CALO action.' },
-    { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } },
-  )
+  return apiErrorResponse(400, 'bad_request', 'Unsupported CALO action.', { requestId })
 }

@@ -17,7 +17,7 @@ import {
   type InquiryNoteKind,
   type InquiryStatus,
   type Priority,
-} from '@/lib/domain/operations'
+} from '@avatar/db'
 
 interface InquiriesPanelProps {
   locale: 'en' | 'id'
@@ -199,10 +199,19 @@ export function InquiriesPanel({
                   return (
                     <tr
                       key={item.id}
+                      tabIndex={0}
+                      aria-selected={isSelected}
                       className={isSelected ? 'is-selected' : undefined}
                       onClick={() => {
                         onSelect(item.id)
                         setAssigneeDraft(item.assignedTo)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          onSelect(item.id)
+                          setAssigneeDraft(item.assignedTo)
+                        }
                       }}
                     >
                       <td className="admin-mono">{item.referenceCode}</td>

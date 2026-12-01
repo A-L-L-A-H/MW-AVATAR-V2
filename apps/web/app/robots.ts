@@ -5,6 +5,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
+      disallow: ['/api/', '/id/admin', '/en/admin'],
     },
     sitemap: 'https://avatar.net.id/sitemap.xml',
   }

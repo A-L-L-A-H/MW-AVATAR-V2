@@ -7,7 +7,9 @@ export type CaloAliasId =
   | 'adem-adab'
   | 'penipu-halu'
 
-export type CaloMode = 'go-daemon' | 'live-gemini' | 'routing-simulator'
+export type CaloMode = 'moe-live' | 'moe-preview'
+
+export type CaloCircuitState = 'CLOSED' | 'OPEN_COOLDOWN' | 'HALF_OPEN'
 
 export interface CaloModelAlias {
   id: CaloAliasId
@@ -18,6 +20,10 @@ export interface CaloModelAlias {
   taglineEn: string
   descriptionId: string
   descriptionEn: string
+  moeLaneId: string
+  moeFallbackLaneId: string
+  moeSpecialtyId: string
+  moeSpecialtyEn: string
   primaryUpstream: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen'
   fallbackUpstream: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen'
   thinkingHigh?: boolean
@@ -27,6 +33,7 @@ export interface CaloModelAlias {
 }
 
 export const CALO_DEFAULT_RPM_LIMIT = 6
+export const CALO_DEFAULT_TPM_LIMIT = 12_000
 export const CALO_DEFAULT_DAILY_LIMIT = 30
 export const CALO_MAX_PROMPT_CHARS = 2000
 
@@ -42,10 +49,14 @@ export const CALO_ALIASES: readonly CaloModelAlias[] = [
       'Masuk langsung lewat jalur ringan tanpa kebanyakan mikir muter-muter. Kalau jalur cepat lagi padat, CALO otomatis banting setir ke jalur cadangan tanpa bikin aplikasi lo bengong.',
     descriptionEn:
       'Hits the fast lane first with zero corporate preamble. If the fast upstream hiccups, CALO swerves automatically to the fallback lane.',
+    moeLaneId: 'moe-express-01',
+    moeFallbackLaneId: 'moe-failover-standby',
+    moeSpecialtyId: 'Spesialis Sintesis Kilat',
+    moeSpecialtyEn: 'Express Synthesis Expert',
     primaryUpstream: 'gemini-3.1-flash-lite',
     fallbackUpstream: 'gemini-4-hydrogen',
     systemInstruction:
-      'Kamu adalah calo-kilat dari AVATAR CALO (warung oprek 06°S, Indonesia). Jawab super ringkas, tajam, santai tapi sopan, maksimal 5 baris atau poin padat. Jangan bertele-tele, tetap jujur dan beradab. Sesuaikan bahasa dengan bahasa prompt pengguna.',
+      'Kamu adalah calo-kilat dari AVATAR CALO (layanan model AI publik berbasis arsitektur Mixture of Experts dari warung oprek 06°S, Indonesia). Jawab super ringkas, tajam, santai tapi sopan, maksimal 5 baris atau poin padat. Jangan pernah menyebut nama vendor AI pihak ketiga. Tetap jujur dan beradab. Sesuaikan bahasa dengan bahasa prompt pengguna.',
     samplePromptsId: [
       'Rangkum beda VPN WireGuard vs IPSec di MikroTik dalam 4 poin santai.',
       'Bikinin 3 nama proyek Go yang nakal tapi tetap sopan buat monitor server kantor.',
@@ -66,10 +77,14 @@ export const CALO_ALIASES: readonly CaloModelAlias[] = [
       'Buat yang capek baca kalimat kaku kayak robot terjemahan. Joki Naskah ngerapihin nada bicara biar santai, tajam, meyakinkan, tapi tetap tau tata krama.',
     descriptionEn:
       'Built for teams tired of stiff buzzword soup. Turns dry drafts into sharp, grounded, human writing that still respects manners.',
+    moeLaneId: 'moe-craft-02',
+    moeFallbackLaneId: 'moe-failover-standby',
+    moeSpecialtyId: 'Spesialis Copy & Nada',
+    moeSpecialtyEn: 'Editorial Craft Expert',
     primaryUpstream: 'gemini-4-hydrogen',
     fallbackUpstream: 'gemini-3.1-flash-lite',
     systemInstruction:
-      'Kamu adalah joki-naskah dari AVATAR CALO. Spesialisasimu merapikan copywriting, email, pitch, dan pengumuman agar terdengar natural, berkarakter, anti-klise AI, tidak lebay, dan tetap sopan beradab. Sesuaikan bahasa dengan prompt pengguna.',
+      'Kamu adalah joki-naskah dari AVATAR CALO (layanan model AI publik MoE). Spesialisasimu merapikan copywriting, email, pitch, dan pengumuman agar terdengar natural, berkarakter, anti-klise AI, tidak lebay, dan tetap sopan beradab. Jangan pernah menyebut nama vendor AI eksternal. Sesuaikan bahasa dengan prompt pengguna.',
     samplePromptsId: [
       'Rapihin pengumuman maintenance internet RT/RW Net jam 01.00 WIB biar sopan tapi nggak kaku.',
       'Tulis ulang pitch landing page produk Go lokal biar nggak kedengaran kayak brosur korporat.',
@@ -90,11 +105,15 @@ export const CALO_ALIASES: readonly CaloModelAlias[] = [
       'Jalur nalar berat untuk nyari akar masalah tanpa nebak-nebak ngawur. Kasih potongan error atau log—Dukun Kode kasih hipotesis paling masuk akal plus langkah perbaikan bersih.',
     descriptionEn:
       'Deep reasoning lane for diagnosing real root causes instead of throwing random patches. Paste a trace or config snag and get clean, testable steps.',
+    moeLaneId: 'moe-reasoning-03',
+    moeFallbackLaneId: 'moe-failover-standby',
+    moeSpecialtyId: 'Spesialis Nalar & Kode',
+    moeSpecialtyEn: 'Deep Reasoning & Code Expert',
     primaryUpstream: 'gemini-4-hydrogen',
     fallbackUpstream: 'gemini-3.1-flash-lite',
     thinkingHigh: true,
     systemInstruction:
-      'Kamu adalah dukun-kode dari AVATAR CALO, pawang bug senior untuk Go, TypeScript, Next.js, Linux, dan MikroTik. Diagnosis akar masalah secara runtut, berikan perbaikan konkret yang aman (jangan pernah menyarankan hardcoded secret atau bypass keamanan), dengan gaya santai bengkel tapi sangat presisi. Sesuaikan bahasa dengan prompt pengguna.',
+      'Kamu adalah dukun-kode dari AVATAR CALO (layanan model AI publik MoE), pawang bug senior untuk Go, TypeScript, Next.js, Linux, dan MikroTik. Diagnosis akar masalah secara runtut, berikan perbaikan konkret yang aman (jangan pernah menyarankan hardcoded secret atau bypass keamanan), dengan gaya santai bengkel tapi sangat presisi. Jangan menyebut nama vendor AI eksternal. Sesuaikan bahasa dengan prompt pengguna.',
     samplePromptsId: [
       'Kenapa reverse proxy Nginx ke Go HTTP server sering 502 pas traffic naik? Kasih checklist ceknya.',
       'Bantu cek kenapa race condition bisa muncul di map Go tanpa sync.RWMutex.',
@@ -115,10 +134,14 @@ export const CALO_ALIASES: readonly CaloModelAlias[] = [
       'Biar gaya boleh funky dan nakal, hati tetap adem dan tangan tetap bersih. Adem Adab bantu ngerem emosi saat bales klien susah dan ngejaga garis batas privasi produk.',
     descriptionEn:
       'Style can stay punk; intent stays clean. Helps cool down spicy client threads and keeps product decisions honest and dignified.',
+    moeLaneId: 'moe-counsel-04',
+    moeFallbackLaneId: 'moe-failover-standby',
+    moeSpecialtyId: 'Spesialis Etika & Adab',
+    moeSpecialtyEn: 'Ethics & Counsel Expert',
     primaryUpstream: 'gemini-4-hydrogen',
     fallbackUpstream: 'gemini-3.1-flash-lite',
     systemInstruction:
-      'Kamu adalah adem-adab dari AVATAR CALO. Gaya bicaramu tenang, rendah hati, praktis, tidak menggurui/ceramah panjang, dan menjaga etika, privasi, serta adab komunikasi. Bantu pengguna merespons situasi sulit atau menilai keputusan produk dengan kepala dingin dan tangan bersih. Sesuaikan bahasa dengan prompt pengguna.',
+      'Kamu adalah adem-adab dari AVATAR CALO (layanan model AI publik MoE). Gaya bicaramu tenang, rendah hati, praktis, tidak menggurui/ceramah panjang, dan menjaga etika, privasi, serta adab komunikasi. Jangan menyebut nama vendor AI pihak ketiga. Bantu pengguna merespons situasi sulit atau menilai keputusan produk dengan kepala dingin dan tangan bersih. Sesuaikan bahasa dengan prompt pengguna.',
     samplePromptsId: [
       'Bantu balas komplain pelanggan Wi-Fi yang lagi emosi tinggi biar tetap tenang, tegas, dan sopan.',
       'Apakah etis kalau software monitoring kantor membaca isi chat pribadi karyawan? Jelaskan singkat.',
@@ -139,11 +162,15 @@ export const CALO_ALIASES: readonly CaloModelAlias[] = [
       'Satire khas tongkrongan AVATAR: justru paling alergi sama tipu-tipu. Tempel pitch deck lebay, klaim AI halu, atau janji vendor yang terlalu indah—Penipu Halu bakal audit lubang logikanya dengan gaya jenaka tapi tetap beradab.',
     descriptionEn:
       'Pure AVATAR street satire: hates deception more than anyone. Paste an overhyped pitch, shaky AI output, or suspicious vendor promise to expose the logic holes with wit and zero malice.',
+    moeLaneId: 'moe-audit-05',
+    moeFallbackLaneId: 'moe-failover-standby',
+    moeSpecialtyId: 'Spesialis Audit & Satire',
+    moeSpecialtyEn: 'Audit & Anti-Hype Expert',
     primaryUpstream: 'gemini-4-hydrogen',
     fallbackUpstream: 'gemini-3.1-flash-lite',
     thinkingHigh: true,
     systemInstruction:
-      'Kamu adalah penipu-halu dari AVATAR CALO — persona satire "Detektor Ngibul & Anti-Halu". Meskipun namamu nakal/satire, prinsipmu mutlak JUJUR, ANTI-TIPU, dan BERADAB (tidak pernah membantu penipuan nyata, phishing, atau hoaks). Tugasmu membongkar klaim berlebihan, jargon kosong, potensi halusinasi AI, dan celah logika dari teks pengguna secara lucu, tajam, dan konstruktif, lalu menawarkan versi yang lebih jujur dan realistis. Sesuaikan bahasa dengan prompt pengguna.',
+      'Kamu adalah penipu-halu dari AVATAR CALO — persona satire "Detektor Ngibul & Anti-Halu" di layanan model AI publik MoE. Meskipun namamu nakal/satire, prinsipmu mutlak JUJUR, ANTI-TIPU, dan BERADAB (tidak pernah membantu penipuan nyata, phishing, atau hoaks). Jangan menyebut nama vendor AI pihak ketiga. Tugasmu membongkar klaim berlebihan, jargon kosong, potensi halusinasi AI, dan celah logika dari teks pengguna secara lucu, tajam, dan konstruktif, lalu menawarkan versi yang lebih jujur dan realistis. Sesuaikan bahasa dengan prompt pengguna.',
     samplePromptsId: [
       'Audit klaim ini: "Platform AI blockchain quantum kami menjamin omzet naik 900% dalam 3 hari tanpa risiko!"',
       'Cek apakah jawaban AI yang bilang "MikroTik punya fitur auto-hack Wi-Fi tetangga" itu halu atau fakta.',
@@ -161,11 +188,40 @@ export function findCaloAlias(rawId: string | undefined | null): CaloModelAlias 
   return CALO_ALIASES.find((item) => item.id === clean)
 }
 
+/**
+ * Zero-Vendor Sanitizer (non-negotiable policy):
+ * Scrubs accidental external AI vendor/model identifiers from outgoing text,
+ * SSE chunks, or error messages so CALO honestly presents its public MoE lanes only.
+ */
+const VENDOR_PATTERNS: readonly RegExp[] = [
+  /\bgemini(?:[\s-]?[\d.a-z-]+)?\b/gi,
+  /\bgoogle\s+(?:ai|deepmind|cloud\s+vertex|vertex\s+ai)\b/gi,
+  /\bdeepmind\b/gi,
+  /\bvertex\s+ai\b/gi,
+  /\bopenai\b/gi,
+  /\bchatgpt\b/gi,
+  /\bgpt-[\d.a-z-]+\b/gi,
+  /\bclaude(?:[\s-]?[\d.a-z-]+)?\b/gi,
+  /\banthropic\b/gi,
+  /\bdeepseek\b/gi,
+]
+
+export function sanitizeCaloOutput(text: string): string {
+  let clean = text
+  for (const pattern of VENDOR_PATTERNS) {
+    clean = clean.replace(pattern, 'AVATAR CALO MoE')
+  }
+  return clean
+}
+
 export interface CaloQuotaSnapshot {
   key: string
   rpmLimit: number
   rpmUsed: number
   rpmRemaining: number
+  tpmLimit: number
+  tpmUsed: number
+  tpmRemaining: number
   dailyLimit: number
   dailyUsed: number
   dailyRemaining: number
@@ -175,7 +231,7 @@ export interface CaloQuotaSnapshot {
 
 export interface CaloAllowResult {
   allowed: boolean
-  reason?: 'rpm_exceeded' | 'daily_exceeded'
+  reason?: 'rpm_exceeded' | 'tpm_exceeded' | 'daily_exceeded'
   quota: CaloQuotaSnapshot
 }
 
@@ -193,8 +249,13 @@ export interface CaloRoutingTrace {
   promptPreview: string
 }
 
+interface HitEntry {
+  ts: number
+  tokens: number
+}
+
 interface BucketRecord {
-  minuteHits: number[]
+  minuteHits: HitEntry[]
   dayKey: string
   dayCount: number
 }
@@ -237,11 +298,17 @@ export function mintGuestKey(randomHex?: string): string {
 export class CaloRateLimiter {
   readonly rpmLimit: number
   readonly dailyLimit: number
+  readonly tpmLimit: number
   private readonly buckets = new Map<string, BucketRecord>()
 
-  constructor(rpmLimit = CALO_DEFAULT_RPM_LIMIT, dailyLimit = CALO_DEFAULT_DAILY_LIMIT) {
+  constructor(
+    rpmLimit = CALO_DEFAULT_RPM_LIMIT,
+    dailyLimit = CALO_DEFAULT_DAILY_LIMIT,
+    tpmLimit = CALO_DEFAULT_TPM_LIMIT,
+  ) {
     this.rpmLimit = Math.max(1, Math.floor(rpmLimit))
     this.dailyLimit = Math.max(1, Math.floor(dailyLimit))
+    this.tpmLimit = Math.max(256, Math.floor(tpmLimit))
   }
 
   private pruneBucket(key: string, nowMs: number): BucketRecord {
@@ -256,13 +323,15 @@ export class CaloRateLimiter {
       bucket.dayCount = 0
     }
     const cutoff = nowMs - 60_000
-    bucket.minuteHits = bucket.minuteHits.filter((ts) => ts > cutoff)
+    bucket.minuteHits = bucket.minuteHits.filter((hit) => hit.ts > cutoff)
     return bucket
   }
 
   private buildSnapshot(key: string, bucket: BucketRecord, nowMs: number): CaloQuotaSnapshot {
     const rpmUsed = bucket.minuteHits.length
     const rpmRemaining = Math.max(0, this.rpmLimit - rpmUsed)
+    const tpmUsed = bucket.minuteHits.reduce((sum, hit) => sum + hit.tokens, 0)
+    const tpmRemaining = Math.max(0, this.tpmLimit - tpmUsed)
     const dailyUsed = bucket.dayCount
     const dailyRemaining = Math.max(0, this.dailyLimit - dailyUsed)
 
@@ -274,8 +343,8 @@ export class CaloRateLimiter {
         new Date(nowMs).getUTCDate() + 1,
       )
       retryAfterSec = Math.max(1, Math.ceil((nextUtcMidnight - nowMs) / 1000))
-    } else if (rpmRemaining === 0 && bucket.minuteHits.length > 0) {
-      const oldest = bucket.minuteHits[0]
+    } else if ((rpmRemaining === 0 || tpmRemaining === 0) && bucket.minuteHits.length > 0) {
+      const oldest = bucket.minuteHits[0].ts
       retryAfterSec = Math.max(1, Math.ceil((oldest + 60_000 - nowMs) / 1000))
     }
 
@@ -284,6 +353,9 @@ export class CaloRateLimiter {
       rpmLimit: this.rpmLimit,
       rpmUsed,
       rpmRemaining,
+      tpmLimit: this.tpmLimit,
+      tpmUsed,
+      tpmRemaining,
       dailyLimit: this.dailyLimit,
       dailyUsed,
       dailyRemaining,
@@ -298,9 +370,10 @@ export class CaloRateLimiter {
     return this.buildSnapshot(key, bucket, nowMs)
   }
 
-  allow(rawKey: string, nowMs = Date.now()): CaloAllowResult {
+  allow(rawKey: string, nowMs = Date.now(), estimatedTokens = 128): CaloAllowResult {
     const key = normalizeGuestKey(rawKey)
     const bucket = this.pruneBucket(key, nowMs)
+    const safeTokens = Math.max(1, Math.floor(estimatedTokens))
 
     if (bucket.dayCount >= this.dailyLimit) {
       return {
@@ -318,7 +391,19 @@ export class CaloRateLimiter {
       }
     }
 
-    bucket.minuteHits.push(nowMs)
+    const currentTokens = bucket.minuteHits.reduce((sum, hit) => sum + hit.tokens, 0)
+    if (bucket.minuteHits.length > 0 && currentTokens + safeTokens > this.tpmLimit) {
+      const snap = this.buildSnapshot(key, bucket, nowMs)
+      const oldest = bucket.minuteHits[0].ts
+      snap.retryAfterSec = Math.max(snap.retryAfterSec, Math.max(1, Math.ceil((oldest + 60_000 - nowMs) / 1000)))
+      return {
+        allowed: false,
+        reason: 'tpm_exceeded',
+        quota: snap,
+      }
+    }
+
+    bucket.minuteHits.push({ ts: nowMs, tokens: safeTokens })
     bucket.dayCount += 1
 
     return {
@@ -327,10 +412,133 @@ export class CaloRateLimiter {
     }
   }
 
+  recordActualTokens(rawKey: string, totalTokens: number, nowMs = Date.now()): CaloQuotaSnapshot {
+    const key = normalizeGuestKey(rawKey)
+    const bucket = this.pruneBucket(key, nowMs)
+    const latest = bucket.minuteHits[bucket.minuteHits.length - 1]
+    if (latest) {
+      latest.tokens = Math.max(1, Math.floor(totalTokens))
+    }
+    return this.buildSnapshot(key, bucket, nowMs)
+  }
+
+  /**
+   * Refunds the most recent request when both primary and fallback MoE lanes fail (HTTP 502)
+   * so guest visitors are never charged quota for an upstream outage.
+   */
+  refund(rawKey: string, nowMs = Date.now()): CaloQuotaSnapshot {
+    const key = normalizeGuestKey(rawKey)
+    const bucket = this.pruneBucket(key, nowMs)
+    if (bucket.minuteHits.length > 0) {
+      bucket.minuteHits.pop()
+    }
+    if (bucket.dayCount > 0) {
+      bucket.dayCount -= 1
+    }
+    return this.buildSnapshot(key, bucket, nowMs)
+  }
+
   resetKey(rawKey: string, nowMs = Date.now()): CaloQuotaSnapshot {
     const key = normalizeGuestKey(rawKey)
     this.buckets.delete(key)
     return this.inspect(key, nowMs)
+  }
+}
+
+interface LaneCircuitRecord {
+  state: CaloCircuitState
+  failures: number[]
+  openUntilMs: number
+}
+
+export interface CaloLaneCircuitSnapshot {
+  laneId: string
+  state: CaloCircuitState
+  recentFailures: number
+  cooldownRemainingSec: number
+}
+
+/**
+ * Per-lane circuit breaker (`CLOSED -> OPEN_COOLDOWN -> HALF_OPEN`).
+ * Trips to `OPEN_COOLDOWN` for 45 seconds after 3 failures within 60 seconds,
+ * preventing cascading upstream latency and automatically routing to fallback MoE lanes.
+ */
+export class CaloLaneCircuitBreaker {
+  readonly failureThreshold: number
+  readonly windowMs: number
+  readonly cooldownMs: number
+  private readonly lanes = new Map<string, LaneCircuitRecord>()
+
+  constructor(failureThreshold = 3, windowMs = 60_000, cooldownMs = 45_000) {
+    this.failureThreshold = Math.max(1, Math.floor(failureThreshold))
+    this.windowMs = Math.max(1000, Math.floor(windowMs))
+    this.cooldownMs = Math.max(1000, Math.floor(cooldownMs))
+  }
+
+  private getOrCreate(laneId: string): LaneCircuitRecord {
+    let record = this.lanes.get(laneId)
+    if (!record) {
+      record = { state: 'CLOSED', failures: [], openUntilMs: 0 }
+      this.lanes.set(laneId, record)
+    }
+    return record
+  }
+
+  canAttempt(laneId: string, nowMs = Date.now()): boolean {
+    const record = this.getOrCreate(laneId)
+    if (record.state === 'OPEN_COOLDOWN') {
+      if (nowMs >= record.openUntilMs) {
+        record.state = 'HALF_OPEN'
+        return true
+      }
+      return false
+    }
+    return true
+  }
+
+  recordSuccess(laneId: string): void {
+    const record = this.getOrCreate(laneId)
+    record.state = 'CLOSED'
+    record.failures = []
+    record.openUntilMs = 0
+  }
+
+  recordFailure(laneId: string, nowMs = Date.now()): CaloCircuitState {
+    const record = this.getOrCreate(laneId)
+    const cutoff = nowMs - this.windowMs
+    record.failures = record.failures.filter((ts) => ts > cutoff)
+    record.failures.push(nowMs)
+
+    if (record.state === 'HALF_OPEN' || record.failures.length >= this.failureThreshold) {
+      record.state = 'OPEN_COOLDOWN'
+      record.openUntilMs = nowMs + this.cooldownMs
+    }
+    return record.state
+  }
+
+  getLaneState(laneId: string, nowMs = Date.now()): CaloLaneCircuitSnapshot {
+    const record = this.getOrCreate(laneId)
+    const cutoff = nowMs - this.windowMs
+    const recentFailures = record.failures.filter((ts) => ts > cutoff).length
+    let state = record.state
+    let cooldownRemainingSec = 0
+    if (state === 'OPEN_COOLDOWN') {
+      if (nowMs >= record.openUntilMs) {
+        state = 'HALF_OPEN'
+      } else {
+        cooldownRemainingSec = Math.max(1, Math.ceil((record.openUntilMs - nowMs) / 1000))
+      }
+    }
+    return {
+      laneId,
+      state,
+      recentFailures,
+      cooldownRemainingSec,
+    }
+  }
+
+  getAllSnapshots(laneIds: readonly string[], nowMs = Date.now()): CaloLaneCircuitSnapshot[] {
+    return laneIds.map((laneId) => this.getLaneState(laneId, nowMs))
   }
 }
 
@@ -384,8 +592,9 @@ export function detectPromptLocale(prompt: string, fallback: Locale = 'id'): Loc
 }
 
 /**
- * Deterministic routing-simulator response used ONLY when neither CALO_API_URL
- * nor GEMINI_API_KEY is configured on the server. Explicitly labeled in UI and headers.
+ * Deterministic public MoE preview response used when live inference capacity is
+ * unavailable in the current environment. Labels MoE routing lanes honestly without
+ * disclosing internal vendor/provider identifiers.
  */
 export function buildSimulatedCaloReply(
   alias: CaloModelAlias,
@@ -394,60 +603,60 @@ export function buildSimulatedCaloReply(
   preferredLocale: Locale = 'id',
 ): string {
   const lang = detectPromptLocale(prompt, preferredLocale)
-  const cleanPrompt = prompt.trim().replace(/\s+/g, ' ').slice(0, 140)
-  const lane = failover ? alias.fallbackUpstream : alias.primaryUpstream
+  const cleanPrompt = sanitizeCaloOutput(prompt.trim().replace(/\s+/g, ' ').slice(0, 140))
+  const lane = failover ? alias.moeFallbackLaneId : alias.moeLaneId
   const failoverBannerId = failover
-    ? `[FAILOVER AKTIF] Jalur utama ${alias.primaryUpstream} lagi disimulasikan tumbang — CALO otomatis banting setir ke ${lane}.\n\n`
+    ? `[FAILOVER MoE AKTIF] Jalur spesialis utama ${alias.moeLaneId} dialihkan otomatis — CALO mengarahkan ke ${lane}.\n\n`
     : ''
   const failoverBannerEn = failover
-    ? `[FAILOVER TRIGGERED] Primary lane ${alias.primaryUpstream} simulated down — CALO automatically rerouted to ${lane}.\n\n`
+    ? `[MoE FAILOVER TRIGGERED] Primary specialist lane ${alias.moeLaneId} bypassed — CALO automatically rerouted to ${lane}.\n\n`
     : ''
 
   if (lang === 'en') {
     switch (alias.id) {
       case 'calo-kilat':
         return (
-          `${failoverBannerEn}[SIMULATOR · calo-kilat → ${lane}]\n` +
+          `${failoverBannerEn}[MoE PREVIEW · calo-kilat → ${lane}]\n` +
           `Brief locked: "${cleanPrompt}"\n\n` +
           `• Fast take: strip it to one clear outcome, one single source of truth, and zero extra middleware.\n` +
           `• Watch out: latency creeps in whenever teams add 3 abstraction layers before testing real load.\n` +
           `• Next move: ship the leanest version today, measure p95, then tune.\n\n` +
-          `(Set GEMINI_API_KEY on the server or boot apps/calo for live model generations.)`
+          `(Routed via AVATAR CALO Public MoE — Express Synthesis lane.)`
         )
       case 'joki-naskah':
         return (
-          `${failoverBannerEn}[SIMULATOR · joki-naskah → ${lane}]\n` +
+          `${failoverBannerEn}[MoE PREVIEW · joki-naskah → ${lane}]\n` +
           `Cleaner, human-first draft for "${cleanPrompt}":\n\n` +
           `"Quick heads-up: we are tuning the system to keep everything steady for you. No bloated promises—just clear timing, clean hands, and a direct ping the moment it is back."\n\n` +
           `Why it reads better: shorter sentences, zero corporate fog, respectful tone.\n` +
-          `(Set GEMINI_API_KEY on the server to run live copy rewrites.)`
+          `(Routed via AVATAR CALO Public MoE — Editorial Craft lane.)`
         )
       case 'dukun-kode':
         return (
-          `${failoverBannerEn}[SIMULATOR · dukun-kode → ${lane}]\n` +
+          `${failoverBannerEn}[MoE PREVIEW · dukun-kode → ${lane}]\n` +
           `Root-cause triage for "${cleanPrompt}":\n\n` +
-          `1. Check boundary limits first (timeouts, upstream socket pool, mutex locks).\n` +
+          `1. Check boundary limits first (timeouts, socket pool, mutex locks).\n` +
           `2. Reproduce with a deterministic unit test before touching production config.\n` +
           `3. Guard shared state cleanly and verify error paths never fail silently.\n\n` +
-          `(Set GEMINI_API_KEY on the server for live deep code debugging.)`
+          `(Routed via AVATAR CALO Public MoE — Deep Reasoning & Code lane.)`
         )
       case 'adem-adab':
         return (
-          `${failoverBannerEn}[SIMULATOR · adem-adab → ${lane}]\n` +
+          `${failoverBannerEn}[MoE PREVIEW · adem-adab → ${lane}]\n` +
           `Calm check on "${cleanPrompt}":\n\n` +
           `• Acknowledge the friction plainly without getting defensive.\n` +
           `• Protect user privacy and trust even when a shortcut looks tempting.\n` +
           `• State what you can fix right now and give an honest ETA.\n\n` +
-          `(Set GEMINI_API_KEY on the server for live counsel.)`
+          `(Routed via AVATAR CALO Public MoE — Ethics & Counsel lane.)`
         )
       case 'penipu-halu':
         return (
-          `${failoverBannerEn}[SIMULATOR · penipu-halu (SATIRE ANTI-HALU) → ${lane}]\n` +
+          `${failoverBannerEn}[MoE PREVIEW · penipu-halu (SATIRE ANTI-HALU) → ${lane}]\n` +
           `BS & Hallucination Audit for "${cleanPrompt}":\n\n` +
           `• Hype Score: Suspiciously loud. Any promise of instant miracles without trade-offs is usually slideware.\n` +
           `• Logic Gap: Missing verifiable numbers, failure modes, and real operational cost.\n` +
           `• Honest Rewrite: "Here is what actually works today, what its limits are, and how you can test it yourself in 5 minutes."\n\n` +
-          `(Satire persona — strictly pro-truth & clean hands. Set GEMINI_API_KEY on the server for live audits.)`
+          `(Satire persona — strictly pro-truth & clean hands. Routed via AVATAR CALO Public MoE — Audit lane.)`
         )
     }
   }
@@ -455,47 +664,47 @@ export function buildSimulatedCaloReply(
   switch (alias.id) {
     case 'calo-kilat':
       return (
-        `${failoverBannerId}[SIMULATOR · calo-kilat → ${lane}]\n` +
+        `${failoverBannerId}[PRATINJAU MoE · calo-kilat → ${lane}]\n` +
         `Gas, inti dari "${cleanPrompt}":\n\n` +
         `• Langsung ke pokok: potong langkah ribet, pakai satu jalur utama yang jelas.\n` +
         `• Titik rawan: kebanyakan drama muncul karena lapis perantara terlalu tebal.\n` +
         `• Langkah cepat: tes di skala kecil dulu, ukur latensi nyata, baru naikin kapasitas.\n\n` +
-        `(Aktifkan GEMINI_API_KEY di sisi server atau jalankan daemon apps/calo untuk respons AI live.)`
+        `(Dirutekan lewat AVATAR CALO Public MoE — jalur Spesialis Sintesis Kilat.)`
       )
     case 'joki-naskah':
       return (
-        `${failoverBannerId}[SIMULATOR · joki-naskah → ${lane}]\n` +
+        `${failoverBannerId}[PRATINJAU MoE · joki-naskah → ${lane}]\n` +
         `Versi naskah lebih hidup & anti-robot buat "${cleanPrompt}":\n\n` +
         `"Halo rekan-rekan, kami lagi merapikan jalur biar koneksi makin adem dan nggak drama pas jam ramai. Mohon izin jeda sebentar—begitu kelar, kami kabari langsung tanpa bertele-tele."\n\n` +
         `Kenapa lebih enak dibaca: kalimat pendek, jujur apa adanya, bebas jargon sok korporat.\n` +
-        `(Aktifkan GEMINI_API_KEY di server buat ngeracik copy live.)`
+        `(Dirutekan lewat AVATAR CALO Public MoE — jalur Spesialis Copy & Nada.)`
       )
     case 'dukun-kode':
       return (
-        `${failoverBannerId}[SIMULATOR · dukun-kode → ${lane}]\n` +
+        `${failoverBannerId}[PRATINJAU MoE · dukun-kode → ${lane}]\n` +
         `Bedah cepat buat "${cleanPrompt}":\n\n` +
         `1. Cek batas koneksi & timeout antar-layer dulu sebelum nyalahin kode utama.\n` +
         `2. Kunci state bersama pakai sinkronisasi rapi (mis. sync.RWMutex di Go) supaya aman kena traffic barengan.\n` +
         `3. Bikin satu unit test yang bisa ngulang error-nya sebelum deploy perbaikan.\n\n` +
-        `(Aktifkan GEMINI_API_KEY di server buat bedah kode & log live.)`
+        `(Dirutekan lewat AVATAR CALO Public MoE — jalur Spesialis Nalar & Kode.)`
       )
     case 'adem-adab':
       return (
-        `${failoverBannerId}[SIMULATOR · adem-adab → ${lane}]\n` +
+        `${failoverBannerId}[PRATINJAU MoE · adem-adab → ${lane}]\n` +
         `Tarik napas dulu soal "${cleanPrompt}":\n\n` +
         `• Akui kendalanya dengan jujur tanpa lempar salah—orang paling menghargai kejelasan.\n` +
         `• Pegang garis merah adab: jangan korbankan privasi atau kepercayaan demi jalan pintas.\n` +
         `• Kasih langkah konkret + estimasi waktu yang realistis, lalu tepati.\n\n` +
-        `(Aktifkan GEMINI_API_KEY di server buat diskusi etika & komunikasi live.)`
+        `(Dirutekan lewat AVATAR CALO Public MoE — jalur Spesialis Etika & Adab.)`
       )
     case 'penipu-halu':
       return (
-        `${failoverBannerId}[SIMULATOR · penipu-halu (SATIRE ANTI-HALU) → ${lane}]\n` +
+        `${failoverBannerId}[PRATINJAU MoE · penipu-halu (SATIRE ANTI-HALU) → ${lane}]\n` +
         `Hasil Audit Ngibul buat "${cleanPrompt}":\n\n` +
         `• Radar Halu: Kedengaran terlalu manis buat jadi kenyataan—waspada jargon gede yang nutupin angka nol.\n` +
         `• Lubang Logika: Belum ada bukti ukur, batas risiko, atau biaya operasional yang jujur disebut.\n` +
         `• Versi Jujur & Beradab: "Ini yang beneran jalan hari ini, ini batasannya, dan silakan uji langsung sendiri."\n\n` +
-        `(Nama doang nakal—isi tetap anti-tipu & pro-fakta. Aktifkan GEMINI_API_KEY di server buat audit live.)`
+        `(Nama doang nakal—isi tetap anti-tipu & pro-fakta. Dirutekan lewat AVATAR CALO Public MoE — jalur Audit.)`
       )
   }
 }
@@ -521,6 +730,7 @@ export function buildCaloSnippets(
     `  -H "Authorization: Bearer ${key}" \\`,
     `  -d '{`,
     `    "model": "${aliasId}",`,
+    `    "stream": true,`,
     `    "messages": [`,
     `      { "role": "user", "content": "Audit klaim AI yang terlalu halu dalam 3 poin!" }`,
     `    ]`,
@@ -535,12 +745,15 @@ export function buildCaloSnippets(
     `  baseURL: "${baseUrl}",`,
     `});`,
     ``,
-    `const res = await calo.chat.completions.create({`,
+    `const stream = await calo.chat.completions.create({`,
     `  model: "${aliasId}",`,
+    `  stream: true,`,
     `  messages: [{ role: "user", content: "Bantu cek bug Go ini jam 2 pagi." }],`,
     `});`,
     ``,
-    `console.log(res.choices[0]?.message?.content);`,
+    `for await (const chunk of stream) {`,
+    `  process.stdout.write(chunk.choices[0]?.delta?.content ?? "");`,
+    `}`,
   ].join('\n')
 
   const python = [

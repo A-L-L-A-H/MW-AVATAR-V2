@@ -19,8 +19,21 @@ npm run eisp:serve
 cd apps/e-isp
 go run ./cmd/eisp sync --radar http://127.0.0.1:8787 --data ./data/eisp-ledger.json
 go run ./cmd/eisp bill --data ./data/eisp-ledger.json
+go run ./cmd/eisp isolate-overdue --dry-run --data ./data/eisp-ledger.json
 go run ./cmd/eisp script --data ./data/eisp-ledger.json
 ```
+
+## HTTP API Endpoints (`v0.2.0`)
+
+- `GET  /api/v1/health` — Daemon health & RADAR target status
+- `GET  /api/v1/eisp/overview` — Full ledger snapshot (including MDR, Net Revenue, QRIS/Cash/Unsettled breakdown)
+- `POST /api/v1/eisp/sync` — Pull router discovery from RADAR
+- `POST /api/v1/eisp/invoices/generate` — Issue monthly billing cycle invoices
+- `POST /api/v1/eisp/qris` — Create / resolve EMVCo QRIS sessions (`AUTO_QRIS` restore + 0.70% MDR + `409 DUPLICATE_PAYMENT_CONFLICT`)
+- `POST /api/v1/eisp/cash/pay` — Record offline technician cash collection (`AUTO_CASH` restore + `409 DUPLICATE_PAYMENT_CONFLICT`)
+- `POST /api/v1/eisp/cash/settle` — Idempotent technician cash settlement (`SET-YYYYMMDD-NNN`)
+- `POST /api/v1/eisp/execute` — Single actions, `preview-isolate-overdue` (dry-run + `rollback-restore.rsc`), `isolate-overdue` (with `confirmBatchToken` -> `409 STALE_BATCH_SNAPSHOT` guard), and `run-queue`
+- `GET  /api/v1/eisp/script` — Export copy-ready RouterOS v7 `.rsc` execution bundle
 
 ## Web Bridge Configuration
 

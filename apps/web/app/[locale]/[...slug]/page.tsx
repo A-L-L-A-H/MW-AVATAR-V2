@@ -3,27 +3,34 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { ArrowUpRight } from 'lucide-react'
+import { AvatarSectionKicker } from '@avatar/ui'
 import { ContactForm } from '@/components/site-shell'
 import { RadarWorkbench } from '@/components/radar-workbench'
 import { EispWorkbench } from '@/components/eisp-workbench'
 import { CaloPlayground } from '@/components/calo-playground'
+import { AboutHandbookView } from '@/components/about/about-handbook-view'
+import { IdentitySpecimen } from '@/components/brand/identity-specimen'
 import { CaloSchematic, EispSchematic, RadarSchematic } from '@/components/brand/split-a-graphics'
 import { KineticPrincipleRibbon } from '@/components/brand/avatar-motion'
 import { localizedPath, messages, type Locale } from '@/lib/i18n'
 
 const routes = ['products','products/radar','products/e-isp','products/calo','services','services/connect','services/host','services/build','services/run','workshop','about','contact','brand-studies']
 const pageTitles: Record<string, Record<Locale, string>> = {
-  products:{en:'Products — AVATAR',id:'Produk — AVATAR'}, 'products/radar':{en:'RADAR — Network Analytics — AVATAR',id:'RADAR — Analitik Jaringan — AVATAR'}, 'products/e-isp':{en:'E-ISP — Portable ISP Billing (Powered by RADAR) — AVATAR',id:'E-ISP — Billing ISP Portabel (Butuh RADAR) — AVATAR'}, 'products/calo':{en:'CALO — Public AI Gateway & Absurd Model Router — AVATAR',id:'CALO — Gerbang AI Publik & Router Model Absurd — AVATAR'}, services:{en:'Services — AVATAR',id:'Layanan — AVATAR'}, 'services/connect':{en:'CONNECT — AVATAR',id:'CONNECT — AVATAR'}, 'services/host':{en:'HOST — AVATAR',id:'HOST — AVATAR'}, 'services/build':{en:'BUILD — AVATAR',id:'BUILD — AVATAR'}, 'services/run':{en:'RUN — AVATAR',id:'RUN — AVATAR'}, workshop:{en:'Workshop — AVATAR',id:'Lokakarya — AVATAR'}, about:{en:'About — AVATAR',id:'Tentang — AVATAR'}, contact:{en:'Contact — AVATAR',id:'Kontak — AVATAR'}, 'brand-studies':{en:'Brand Studies — AVATAR',id:'Studi Identitas — AVATAR'},
+  products:{en:'Products',id:'Produk'}, 'products/radar':{en:'RADAR — Network Analytics',id:'RADAR — Analitik Jaringan'}, 'products/e-isp':{en:'E-ISP — Portable ISP Billing (Powered by RADAR)',id:'E-ISP — Billing ISP Portabel (Butuh RADAR)'}, 'products/calo':{en:'CALO — Public MoE AI Router & Specialist Personas',id:'CALO — Layanan Model AI Publik MoE'}, services:{en:'Services',id:'Layanan'}, 'services/connect':{en:'CONNECT',id:'CONNECT'}, 'services/host':{en:'HOST',id:'HOST'}, 'services/build':{en:'BUILD',id:'BUILD'}, 'services/run':{en:'RUN',id:'RUN'}, workshop:{en:'Workshop',id:'Lokakarya'}, about:{en:'About, Onboarding & PNG Brand Pack',id:'Tentang, Onboarding & Paket PNG'}, contact:{en:'Contact',id:'Kontak'}, 'brand-studies':{en:'Brand Studies',id:'Studi Identitas'},
 }
 export function generateStaticParams(){ return ['en','id'].flatMap(locale => routes.map(path => ({locale,slug:path.split('/')}))) }
 export async function generateMetadata({params}:{params:Promise<{locale:string;slug:string[]}>}):Promise<Metadata>{
   const {locale:raw,slug}=await params
   const locale=(raw==='id'?'id':'en') as Locale
   const path=slug.join('/')
-  const title=pageTitles[path]?.[locale]||(locale==='id'?'AVATAR — Lokakarya Sistem Independen':'AVATAR — Independent Systems Workshop')
-  const description=locale==='id'
-    ? 'Jelajahi layanan dan produk AVATAR: jaringan, server, perangkat lunak, otomasi, dan dukungan sistem yang praktis.'
-    : 'Explore AVATAR services and products: networking, servers, software, automation, and practical systems support.'
+  const title=pageTitles[path]?.[locale]||(locale==='id'?'Lokakarya Sistem Independen':'Independent Systems Workshop')
+  const description=path==='about'
+    ? (locale==='id'
+      ? 'Narasi lengkap AVATAR, peta ekosistem RADAR/E-ISP/CALO MoE, panduan onboarding user hingga admin, serta paket aset PNG logo & risograph siap unduh.'
+      : 'Complete AVATAR narrative, RADAR/E-ISP/CALO MoE ecosystem map, interactive user-to-admin onboarding handbook, and downloadable PNG brand & risograph asset pack.')
+    : (locale==='id'
+      ? 'Jelajahi layanan dan produk AVATAR: jaringan, server, perangkat lunak, otomasi, dan dukungan sistem yang praktis.'
+      : 'Explore AVATAR services and products: networking, servers, software, automation, and practical systems support.')
   const canonical=`/${locale}/${path}`
   return {
     title, description,
@@ -53,10 +60,10 @@ export default async function ContentPage({params}:{params:Promise<{locale:strin
 function PageIntro({locale,index,label,title,description,dark=false}:{locale:Locale;index:string;label:string;title:readonly string[];description:string;dark?:boolean}){
   return (
     <section className={`page-intro ${dark ? 'page-intro-dark' : ''}`}>
-      <div className="section-kicker">
-        <span>{index} / {label}</span>
-        <span>{locale === 'id' ? 'AVATAR / LOKAKARYA SISTEM INDEPENDEN' : 'AVATAR / INDEPENDENT SYSTEMS WORKSHOP'}</span>
-      </div>
+      <AvatarSectionKicker
+        left={`${index} · ${label}`}
+        right={locale === 'id' ? 'AVATAR · LOKAKARYA SISTEM INDEPENDEN' : 'AVATAR · INDEPENDENT SYSTEMS WORKSHOP'}
+      />
       <h1>
         {title.map((line, i) => (
           <span key={line}>
@@ -73,14 +80,14 @@ function PageIntro({locale,index,label,title,description,dark=false}:{locale:Loc
 function ProductsPage({locale}:{locale:Locale}){
   const t = messages[locale].pages.products
   return (
-    <main>
+    <main id="main-content">
       <PageIntro locale={locale} index="01" label={t.label} title={t.title} description={t.desc} />
       <section className="catalog-feature section-pad">
         <div className="catalog-copy">
           <span className="mono-label">
             {locale === 'id' ? 'PRODUK 001 · TERSEDIA' : 'PRODUCT 001 · AVAILABLE'}
           </span>
-          <h2>RADAR<span className="orange-dot">.</span></h2>
+          <h2>RADAR<span className="merah-dot">.</span></h2>
           <p className="catalog-category">{t.category}</p>
           <p>{t.para}</p>
           <Link className="button button-dark" href={localizedPath(locale, 'products/radar')}>
@@ -93,7 +100,7 @@ function ProductsPage({locale}:{locale:Locale}){
       <section className="catalog-feature catalog-feature-alt section-pad">
         <div className="catalog-copy">
           <span className="mono-label is-merah">{t.eispKicker}</span>
-          <h2>E-ISP<span className="orange-dot">.</span></h2>
+          <h2>E-ISP<span className="merah-dot">.</span></h2>
           <p className="catalog-category">{t.eispCategory}</p>
           <p>{t.eispPara}</p>
           <div className="catalog-actions">
@@ -124,7 +131,7 @@ function ProductsPage({locale}:{locale:Locale}){
       <section className="catalog-feature section-pad">
         <div className="catalog-copy">
           <span className="mono-label is-merah">{t.caloKicker}</span>
-          <h2>CALO<span className="orange-dot">.</span></h2>
+          <h2>CALO<span className="merah-dot">.</span></h2>
           <p className="catalog-category">{t.caloCategory}</p>
           <p>{t.caloPara}</p>
           <div className="catalog-actions">
@@ -151,7 +158,7 @@ function ProductsPage({locale}:{locale:Locale}){
 function RadarPage({locale}:{locale:Locale}){
   const t = messages[locale].pages.radar
   return (
-    <main className="radar-page">
+    <main id="main-content" className="radar-page">
       <PageIntro locale={locale} index="01" label={t.label} title={t.title} description={t.desc} dark />
       <section className="radar-overview section-pad">
         <div>
@@ -162,10 +169,10 @@ function RadarPage({locale}:{locale:Locale}){
         <RadarSchematic locale={locale} large />
       </section>
       <section className="radar-capabilities section-pad">
-        <div className="section-kicker">
-          <span>{locale === 'id' ? 'KEMAMPUAN / SINYAL YANG TERPANTAU' : 'CAPABILITIES / OBSERVABLE SIGNALS'}</span>
-          <span>{locale === 'id' ? 'TANPA SULAP. TANPA NGINTIP.' : 'NO MAGIC. NO SNOOPING.'}</span>
-        </div>
+        <AvatarSectionKicker
+          left={locale === 'id' ? 'KEMAMPUAN · SINYAL YANG TERPANTAU' : 'CAPABILITIES · OBSERVABLE SIGNALS'}
+          right={locale === 'id' ? 'TANPA SULAP. TANPA NGINTIP.' : 'NO MAGIC. NO SNOOPING.'}
+        />
         <div className="capability-grid">
           {t.capabilities.map((item, i) => (
             <div key={item}><span>0{i + 1}</span><p>{item}</p></div>
@@ -196,7 +203,7 @@ function RadarPage({locale}:{locale:Locale}){
         </div>
       </section>
       <section className="radar-cta">
-        <span>AVATAR / PRODUCT FILE 001</span>
+        <span>AVATAR · PRODUCT FILE 001</span>
         <h2>{t.closing}</h2>
         <p>{t.closingCopy}</p>
         <Link className="button button-dark" href={localizedPath(locale, `contact?topic=${encodeURIComponent(locale === 'id' ? 'Produk' : 'Products')}`)}>
@@ -210,7 +217,7 @@ function RadarPage({locale}:{locale:Locale}){
 function EispPage({locale}:{locale:Locale}){
   const t = messages[locale].pages.eisp
   return (
-    <main className="radar-page eisp-page">
+    <main id="main-content" className="radar-page eisp-page">
       <PageIntro locale={locale} index="02" label={t.label} title={t.title} description={t.desc} dark />
       <KineticPrincipleRibbon
         items={t.ribbon}
@@ -233,10 +240,10 @@ function EispPage({locale}:{locale:Locale}){
         <EispSchematic locale={locale} large />
       </section>
       <section className="radar-capabilities section-pad">
-        <div className="section-kicker">
-          <span>{locale === 'id' ? 'KEMAMPUAN / KASIR & EKSEKUTOR PORTABEL' : 'CAPABILITIES / PORTABLE BILLING & EXECUTION'}</span>
-          <span>{locale === 'id' ? 'TANPA VPS MAHAL. BISA JALAN KAPAN SAJA.' : 'NO HEAVY VPS. RUN ANYTIME.'}</span>
-        </div>
+        <AvatarSectionKicker
+          left={locale === 'id' ? 'KEMAMPUAN · KASIR & EKSEKUTOR PORTABEL' : 'CAPABILITIES · PORTABLE BILLING & EXECUTION'}
+          right={locale === 'id' ? 'TANPA VPS MAHAL. BISA JALAN KAPAN SAJA.' : 'NO HEAVY VPS. RUN ANYTIME.'}
+        />
         <div className="capability-grid">
           {t.capabilities.map((item, i) => (
             <div key={item}><span>0{i + 1}</span><p>{item}</p></div>
@@ -249,7 +256,7 @@ function EispPage({locale}:{locale:Locale}){
       </section>
       <EispWorkbench locale={locale} />
       <section className="radar-cta">
-        <span>AVATAR / PRODUCT FILE 002 · POWERED BY RADAR</span>
+        <span>AVATAR · PRODUCT FILE 002 · POWERED BY RADAR</span>
         <h2>{t.closing}</h2>
         <p>{t.closingCopy}</p>
         <Link className="button button-dark" href={localizedPath(locale, 'contact?topic=e-isp')}>
@@ -263,7 +270,7 @@ function EispPage({locale}:{locale:Locale}){
 function CaloPage({locale}:{locale:Locale}){
   const t = messages[locale].pages.calo
   return (
-    <main className="radar-page calo-page">
+    <main id="main-content" className="radar-page calo-page">
       <PageIntro locale={locale} index="03" label={t.label} title={t.title} description={t.desc} dark />
       <KineticPrincipleRibbon
         items={t.ribbon}
@@ -286,23 +293,23 @@ function CaloPage({locale}:{locale:Locale}){
         <CaloSchematic locale={locale} large />
       </section>
       <section className="radar-capabilities section-pad">
-        <div className="section-kicker">
-          <span>{locale === 'id' ? 'KEMAMPUAN / ROUTER AI PUBLIK TANPA DRAMA' : 'CAPABILITIES / ZERO-DRAMA PUBLIC AI ROUTER'}</span>
-          <span>{locale === 'id' ? '6 RPM · 30 REQ/HARI · AUTO-FAILOVER' : '6 RPM · 30 REQ/DAY · AUTO-FAILOVER'}</span>
-        </div>
+        <AvatarSectionKicker
+          left={locale === 'id' ? 'KEMAMPUAN · ROUTER AI PUBLIK TANPA DRAMA' : 'CAPABILITIES · ZERO-DRAMA PUBLIC AI ROUTER'}
+          right={locale === 'id' ? '6 RPM · 30 REQ/HARI · AUTO-FAILOVER' : '6 RPM · 30 REQ/DAY · AUTO-FAILOVER'}
+        />
         <div className="capability-grid">
           {t.capabilities.map((item, i) => (
             <div key={item}><span>0{i + 1}</span><p>{item}</p></div>
           ))}
         </div>
         <div className="deployment-strip">
-          <span>{locale === 'id' ? 'PAKET DEPLOY' : 'DEPLOYMENT'}</span>
-          <b>OPENAI SDK DROP-IN</b><b>APPS/CALO GO BINARY</b><b>FREE GUEST KEYS</b><b>SERVER-SIDE SECRETS</b>
+          <span>{locale === 'id' ? 'MODEL AKSES' : 'ACCESS MODEL'}</span>
+          <b>PUBLIC MoE ROUTER</b><b>5 SPECIALIST PERSONAS</b><b>OPENAI SDK DROP-IN</b><b>FREE 6 RPM GUEST KEYS</b>
         </div>
       </section>
       <CaloPlayground locale={locale} />
       <section className="radar-cta">
-        <span>AVATAR / PRODUCT FILE 003 · PUBLIC AI GATEWAY</span>
+        <span>AVATAR · PRODUCT FILE 003 · PUBLIC MoE AI SERVICE</span>
         <h2>{t.closing}</h2>
         <p>{t.closingCopy}</p>
         <Link className="button button-dark" href={localizedPath(locale, 'contact?topic=calo')}>
@@ -316,12 +323,12 @@ function CaloPage({locale}:{locale:Locale}){
 function ServicesPage({locale}:{locale:Locale}){
   const t = messages[locale], intro = t.pages.services
   return (
-    <main>
+    <main id="main-content">
       <PageIntro locale={locale} index="02" label={intro.label} title={intro.title} description={intro.desc} />
       <section className="service-directory">
         {Object.entries(t.servicesData).map(([key, item], i) => (
           <Link key={key} href={localizedPath(locale, `services/${key}`)} className={`directory-row directory-${key}`}>
-            <span className="mono-label">{locale === 'id' ? 'BIDANG' : 'DISCIPLINE'} / 0{i + 1}</span>
+            <span className="mono-label">{locale === 'id' ? 'BIDANG' : 'DISCIPLINE'} · 0{i + 1}</span>
             <h2>{item.name}</h2>
             <p>{item.line}</p>
             <span className="directory-purpose">{item.purpose}</span>
@@ -337,7 +344,7 @@ function ServicePage({locale,serviceKey}:{locale:Locale;serviceKey:string}){
   const t = messages[locale], item = t.servicesData[serviceKey as keyof typeof t.servicesData]
   if (!item) notFound()
   return (
-    <main>
+    <main id="main-content">
       <PageIntro locale={locale} index="02" label={item.kicker} title={[item.name + '.']} description={item.line} />
       <section className="service-detail section-pad">
         <div className="detail-lead">
@@ -367,7 +374,7 @@ function ServicePage({locale,serviceKey}:{locale:Locale;serviceKey:string}){
 function WorkshopPage({locale}:{locale:Locale}){
   const t = messages[locale].pages.workshop
   return (
-    <main>
+    <main id="main-content">
       <PageIntro locale={locale} index="03" label={t.label} title={t.title} description={t.desc} />
       <section className="workshop-page section-pad">
         <div className="workshop-page-title">
@@ -408,30 +415,13 @@ function WorkshopPage({locale}:{locale:Locale}){
 }
 
 function AboutPage({locale}:{locale:Locale}){
-  const t = messages[locale].pages.about
-  return (
-    <main>
-      <PageIntro locale={locale} index="04" label={t.label} title={t.title} description={t.desc} />
-      <section className="about-story section-pad">
-        <div className="about-lead">
-          <span className="mono-label">{t.kicker}</span>
-          <h2>{t.headline[0]}<br />{t.headline[1]}</h2>
-        </div>
-        <div className="about-copy">
-          {t.copy.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
-          <p className="about-signature">
-            {locale === 'id' ? <>Agak nakal di gaya.<br />Lurus di niat & rekayasa.</> : <>Cheeky on the outside.<br />Clean hands in the code.</>}
-          </p>
-        </div>
-      </section>
-    </main>
-  )
+  return <AboutHandbookView locale={locale} />
 }
 
 function ContactPage({locale}:{locale:Locale}){
   const t = messages[locale].pages.contact, email = process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'hello@avatar.net.id'
   return (
-    <main>
+    <main id="main-content">
       <PageIntro locale={locale} index="05" label={t.label} title={t.title} description={t.desc} />
       <section className="contact-layout section-pad">
         <div className="contact-aside">
@@ -454,12 +444,13 @@ function ContactPage({locale}:{locale:Locale}){
 function BrandStudies({locale}:{locale:Locale}){
   const t = messages[locale].pages.studies
   return (
-    <main className="brand-studies">
+    <main id="main-content" className="brand-studies">
       <PageIntro locale={locale} index="00" label={t.label} title={t.title} description={t.desc} />
+      <IdentitySpecimen locale={locale} />
       <section className="study-grid section-pad">
         {t.cards.map((card, i) => (
           <article className="study-card" key={card[0]}>
-            <span className="mono-label">{locale === 'id' ? 'STUDI' : 'STUDY'} / 0{i + 1}</span>
+            <span className="mono-label">{locale === 'id' ? 'STUDI ARSIP' : 'ARCHIVAL STUDY'} · 0{i + 1}</span>
             <div className={`study-mark study-${['split', 'gate', 'stamp'][i]}`}><span>A</span></div>
             <h2>{card[0]}</h2>
             <p>{card[1]}</p>
