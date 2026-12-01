@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,27 +11,53 @@ import (
 	"sync"
 	"time"
 
+	"github.com/avatar-workshop/radar/internal/auth"
 	"github.com/avatar-workshop/radar/internal/model"
+	"github.com/avatar-workshop/radar/internal/router"
 )
 
 const maxStoredObservations = 2000
 
-// MemoryStore holds RADAR devices and observations in memory with optional
-// local JSON file persistence (offline-first).
+// ErrSetupAlreadyCompleted is returned when attempting to run initial superuser setup twice.
+var ErrSetupAlreadyCompleted = errors.New("initial RADAR superuser setup is already completed")
+
+// MemoryStore holds RADAR devices, observations, onboarding state, superuser hash,
+// router profiles, and environment monitoring configuration with local JSON persistence.
 type MemoryStore struct {
-	mu           sync.RWMutex
-	dataFile     string
-	devices      map[string]model.Device
-	observations []model.Observation
+	mu             sync.RWMutex
+	dataFile       string
+	seededDemo     bool
+	setup          model.SetupState
+	superuser      *model.SuperuserRecord
+	routers        map[string]model.RouterProfile
+	envMonitoring  model.EnvMonitorConfig
+	devices        map[string]model.Device
+	observations   []model.Observation
+	lastPersistErr error
 }
 
-// New creates a new MemoryStore. If dataFile exists on disk it loads it;
-// otherwise if seedDemo is true it seeds deterministic MikroTik workshop data.
+// DefaultEnvMonitorConfig returns the standard real-signals-only monitoring config.
+func DefaultEnvMonitorConfig(now time.Time) model.EnvMonitorConfig {
+	return model.EnvMonitorConfig{
+		Enabled:                true,
+		AutoEnabledAt:          now.UTC(),
+		IncludeHostInterfaces:  true,
+		IncludeRuntimeMetrics:  true,
+		IncludeCollectorHealth: true,
+		IncludeStorageHealth:   true,
+	}
+}
+
+// New creates a new MemoryStore. If dataFile exists on disk it loads it safely while
+// remaining backward-compatible with v0.1.0 snapshots that lack setup/auth metadata.
 func New(dataFile string, seedDemo bool) (*MemoryStore, error) {
+	now := time.Now().UTC()
 	s := &MemoryStore{
-		dataFile:     strings.TrimSpace(dataFile),
-		devices:      make(map[string]model.Device),
-		observations: make([]model.Observation, 0, 128),
+		dataFile:      strings.TrimSpace(dataFile),
+		routers:       make(map[string]model.RouterProfile),
+		envMonitoring: DefaultEnvMonitorConfig(now),
+		devices:       make(map[string]model.Device),
+		observations:  make([]model.Observation, 0, 128),
 	}
 
 	if s.dataFile != "" {
@@ -40,14 +67,222 @@ func New(dataFile string, seedDemo bool) (*MemoryStore, error) {
 	}
 
 	if len(s.devices) == 0 && len(s.observations) == 0 && seedDemo {
-		devices, observations := DefaultSeed(time.Now().UTC())
+		devices, observations := DefaultSeed(now)
 		for _, d := range devices {
 			s.devices[d.ID] = d
 		}
 		s.observations = append(s.observations, observations...)
+		s.seededDemo = true
 	}
 
 	return s, nil
+}
+
+// DataFile returns the configured JSON state file path (empty when in-memory only).
+func (s *MemoryStore) DataFile() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.dataFile
+}
+
+// IsSeededDemo reports whether current observations include demo workshop seed data.
+func (s *MemoryStore) IsSeededDemo() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.seededDemo
+}
+
+// LastPersistError returns the most recent disk write error, if any.
+func (s *MemoryStore) LastPersistError() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lastPersistErr
+}
+
+// SetupStatus returns current onboarding state and whether a superuser is configured.
+func (s *MemoryStore) SetupStatus() (state model.SetupState, hasSuperuser bool, superuserName string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.superuser != nil && s.superuser.PasswordHash != "" {
+		return s.setup, true, s.superuser.Username
+	}
+	return s.setup, false, ""
+}
+
+// CompleteSetup atomically registers the initial superuser, optionally saves an initial
+// router profile, automatically enables real environment monitoring, and locks setup.
+func (s *MemoryStore) CompleteSetup(
+	username string,
+	email string,
+	password string,
+	initialRouter *model.RouterProfile,
+) error {
+	username = strings.TrimSpace(username)
+	email = strings.TrimSpace(email)
+	if len(username) < 3 || len(username) > 64 {
+		return errors.New("superuser username must be between 3 and 64 characters")
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+
+	var validatedRouter *model.RouterProfile
+	if initialRouter != nil && strings.TrimSpace(initialRouter.Host) != "" {
+		v, err := router.ValidateProfile(*initialRouter)
+		if err != nil {
+			return fmt.Errorf("invalid initial router configuration: %w", err)
+		}
+		v.Enabled = true
+		validatedRouter = &v
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.setup.Completed || (s.superuser != nil && s.superuser.PasswordHash != "") {
+		return ErrSetupAlreadyCompleted
+	}
+
+	now := time.Now().UTC()
+	s.superuser = &model.SuperuserRecord{
+		Username:     username,
+		Email:        email,
+		PasswordHash: hash,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	s.setup.Completed = true
+	s.setup.CompletedAt = now
+	s.setup.EnvMonitoringAutoEnabled = true
+	s.envMonitoring = DefaultEnvMonitorConfig(now)
+
+	if validatedRouter != nil {
+		s.routers[validatedRouter.ID] = *validatedRouter
+	}
+
+	return s.persistLocked()
+}
+
+// ResetSuperuserPassword is a local CLI operator recovery path that updates the superuser
+// password hash without deleting observed devices or router profiles.
+func (s *MemoryStore) ResetSuperuserPassword(username, newPassword string) error {
+	hash, err := auth.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	if s.superuser == nil {
+		if strings.TrimSpace(username) == "" {
+			username = "admin"
+		}
+		s.superuser = &model.SuperuserRecord{
+			Username:     strings.TrimSpace(username),
+			PasswordHash: hash,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+		s.setup.Completed = true
+		s.setup.CompletedAt = now
+	} else {
+		if strings.TrimSpace(username) != "" {
+			s.superuser.Username = strings.TrimSpace(username)
+		}
+		s.superuser.PasswordHash = hash
+		s.superuser.UpdatedAt = now
+	}
+	return s.persistLocked()
+}
+
+// VerifySuperuser checks credentials against the stored PBKDF2-HMAC-SHA256 hash.
+func (s *MemoryStore) VerifySuperuser(username, password string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.superuser == nil || s.superuser.PasswordHash == "" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(username), s.superuser.Username) {
+		return false
+	}
+	return auth.VerifyPassword(password, s.superuser.PasswordHash)
+}
+
+// ListRouters returns a sorted copy of all configured router profiles.
+func (s *MemoryStore) ListRouters() []model.RouterProfile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := make([]model.RouterProfile, 0, len(s.routers))
+	for _, r := range s.routers {
+		list = append(list, r)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Name < list[j].Name
+	})
+	return list
+}
+
+// UpsertRouter validates and persists a router profile.
+func (s *MemoryStore) UpsertRouter(profile model.RouterProfile) (model.RouterProfile, error) {
+	validated, err := router.ValidateProfile(profile)
+	if err != nil {
+		return model.RouterProfile{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.routers[validated.ID]; ok {
+		validated.LastCheckedAt = existing.LastCheckedAt
+		validated.LastCheckOK = existing.LastCheckOK
+		validated.LastCheckNote = existing.LastCheckNote
+	}
+	s.routers[validated.ID] = validated
+	if err := s.persistLocked(); err != nil {
+		return validated, err
+	}
+	return validated, nil
+}
+
+// UpdateRouterHealth records the latest real connectivity check result for a router.
+func (s *MemoryStore) UpdateRouterHealth(routerID string, ok bool, note string, checkedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, exists := s.routers[routerID]
+	if !exists {
+		return errors.New("router profile not found")
+	}
+	r.LastCheckOK = ok
+	r.LastCheckNote = strings.TrimSpace(note)
+	r.LastCheckedAt = checkedAt.UTC()
+	s.routers[routerID] = r
+	return s.persistLocked()
+}
+
+// DeleteRouter removes a configured router profile by ID.
+func (s *MemoryStore) DeleteRouter(routerID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.routers[routerID]; !ok {
+		return false, nil
+	}
+	delete(s.routers, routerID)
+	return true, s.persistLocked()
+}
+
+// EnvMonitorConfig returns the current environment monitoring configuration.
+func (s *MemoryStore) EnvMonitorConfig() model.EnvMonitorConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.envMonitoring
+}
+
+// SaveEnvMonitorConfig updates environment monitoring toggles and persists them.
+func (s *MemoryStore) SaveEnvMonitorConfig(cfg model.EnvMonitorConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.envMonitoring = cfg
+	return s.persistLocked()
 }
 
 // Snapshot returns copies of all devices and observations.
@@ -99,7 +334,10 @@ func (s *MemoryStore) UpsertDevices(incoming []model.Device) int {
 		s.devices[d.ID] = existing
 	}
 
-	_ = s.persistLocked()
+	if len(incoming) > 0 {
+		s.seededDemo = false
+	}
+	s.lastPersistErr = s.persistLocked()
 	return created
 }
 
@@ -135,11 +373,14 @@ func (s *MemoryStore) AddObservations(incoming []model.Observation) int {
 		s.observations = append([]model.Observation{obs}, s.observations...)
 	}
 
+	if len(incoming) > 0 {
+		s.seededDemo = false
+	}
 	if len(s.observations) > maxStoredObservations {
 		s.observations = s.observations[:maxStoredObservations]
 	}
 
-	_ = s.persistLocked()
+	s.lastPersistErr = s.persistLocked()
 	return newDevices
 }
 
@@ -169,7 +410,7 @@ func (s *MemoryStore) UpdateDeviceMapping(id, label, owner, group string) (model
 		}
 	}
 
-	_ = s.persistLocked()
+	s.lastPersistErr = s.persistLocked()
 	return dev, true
 }
 
@@ -186,6 +427,35 @@ func (s *MemoryStore) loadFromDisk() error {
 		s.devices[d.ID] = d
 	}
 	s.observations = snap.Observations
+	s.seededDemo = snap.SeededDemo
+
+	for _, r := range snap.Routers {
+		if r.ID != "" {
+			s.routers[r.ID] = r
+		}
+	}
+	if snap.Superuser != nil && snap.Superuser.PasswordHash != "" {
+		copied := *snap.Superuser
+		s.superuser = &copied
+	}
+
+	// Backward compatibility: preserve pre-existing v0.1.0 snapshots cleanly without wiping data.
+	if snap.Setup != nil {
+		s.setup = *snap.Setup
+	} else if len(snap.Devices) > 0 || len(snap.Observations) > 0 {
+		s.setup = model.SetupState{
+			Completed:                false,
+			LegacyDetected:           true,
+			EnvMonitoringAutoEnabled: true,
+		}
+	}
+
+	if snap.EnvMonitoring != nil {
+		s.envMonitoring = *snap.EnvMonitoring
+	} else {
+		s.envMonitoring = DefaultEnvMonitorConfig(time.Now().UTC())
+	}
+
 	return nil
 }
 
@@ -201,11 +471,22 @@ func (s *MemoryStore) persistLocked() error {
 	for _, d := range s.devices {
 		devices = append(devices, d)
 	}
+	routers := make([]model.RouterProfile, 0, len(s.routers))
+	for _, r := range s.routers {
+		routers = append(routers, r)
+	}
+	setupCopy := s.setup
+	envCopy := s.envMonitoring
 	snap := model.StateSnapshot{
-		Version:      model.Version,
-		SavedAt:      time.Now().UTC(),
-		Devices:      devices,
-		Observations: s.observations,
+		Version:       model.Version,
+		SavedAt:       time.Now().UTC(),
+		SeededDemo:    s.seededDemo,
+		Setup:         &setupCopy,
+		Superuser:     s.superuser,
+		Routers:       routers,
+		EnvMonitoring: &envCopy,
+		Devices:       devices,
+		Observations:  s.observations,
 	}
 	encoded, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {

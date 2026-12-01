@@ -1,0 +1,50 @@
+/* ==========================================================================
+   AVATAR Shared Design Tokens (@avatar/ui)
+   Framework-agnostic CSS Custom Properties shared across apps/web and apps/radar
+   ========================================================================== */
+
+:root {
+  --ink: #171816;
+  --paper: #eae7dd;
+  --acid: #d7f04b;
+  --orange: #e04a26;
+  --dust: #66655e;
+  --muted: #4b4b45;
+  --line: rgba(23, 24, 22, 0.2);
+  --surface: #dad6ca;
+  --surface-strong: #20221e;
+
+  /* Operational semantic accents (paired with explicit text labels — never hue-only) */
+  --status-ok: #1b6e3c;
+  --status-warn: #a15c00;
+  --status-alert: #c5301f;
+
+  /* Signature Split-A route geometry */
+  --split-angle: -22deg;
+  --split-slash-angle: -68deg;
+
+  /* Typography */
+  --display: var(--font-barlow), 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --sans: var(--font-ibm-sans), 'IBM Plex Sans', Arial, sans-serif;
+  --mono: var(--font-ibm-mono), 'IBM Plex Mono', monospace;
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --ink: #f0ede4;
+  --paper: #161815;
+  --acid: #d7f04b;
+  --orange: #f46848;
+  --dust: #a7a49a;
+  --muted: #c2bfb4;
+  --line: rgba(240, 237, 228, 0.18);
+  --surface: #21231f;
+  --surface-strong: #1b1d19;
+
+  --status-ok: #5cd68d;
+  --status-warn: #f0b44c;
+  --status-alert: #f46848;
+
+  color-scheme: dark;
+}

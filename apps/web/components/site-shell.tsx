@@ -3,10 +3,17 @@
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Menu, Moon, Sun, X } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, Mail, Menu, Moon, Sun, X } from 'lucide-react'
 import { AvatarLogo } from '@/components/brand/avatar-logo'
 import { localizedPath, messages, type Locale } from '@/lib/i18n'
 import { buildMailtoBrief, resolveContactTopic } from '@/lib/workshop-utils'
+import {
+  INQUIRY_CATEGORIES,
+  INQUIRY_CATEGORY_LABELS,
+  type InquiryCategory,
+  type ValidatedPublicInquiry,
+} from '@/lib/domain/operations'
+import { getOperationsProvider } from '@/lib/repositories/provider'
 
 type LocaleProps = { locale: Locale }
 
@@ -55,6 +62,7 @@ export function SiteHeader() {
     { code: '03', label: locale === 'id' ? 'Lokakarya & Catatan Lapangan' : 'Workshop & Field Notes', href: localizedPath(locale, 'workshop') },
     { code: '04', label: locale === 'id' ? 'Tentang & Manifesto' : 'About & Manifesto', href: localizedPath(locale, 'about') },
     { code: '05', label: locale === 'id' ? 'Kontak / Spill Masalah' : 'Contact / Spill the Mess', href: localizedPath(locale, 'contact') },
+    { code: 'AD', label: locale === 'id' ? 'Admin — Konsol Operasi (RBAC)' : 'Admin — Operations Console (RBAC)', href: localizedPath(locale, 'admin') },
     { code: '99', label: locale === 'id' ? 'Studi Identitas Split-A (Hidden)' : 'Split-A Identity Studies (Hidden)', href: localizedPath(locale, 'brand-studies') },
   ]
 
@@ -275,8 +283,18 @@ export function ContactForm({ locale }: LocaleProps) {
 
   const [name, setName] = useState('')
   const [fromEmail, setFromEmail] = useState('')
+  const [organization, setOrganization] = useState('')
+  const [category, setCategory] = useState<InquiryCategory>('project_proposal')
   const [topic, setTopic] = useState<string>(resolvedInitialTopic)
+  const [projectScope, setProjectScope] = useState('')
+  const [budgetRange, setBudgetRange] = useState('')
+  const [timeline, setTimeline] = useState('')
   const [message, setMessage] = useState('')
+  const [website, setWebsite] = useState('') // Anti-bot honeypot
+
+  const [submitting, setSubmitting] = useState(false)
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null)
+  const [errorNote, setErrorNote] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [statusNote, setStatusNote] = useState<string | null>(null)
 
@@ -286,33 +304,106 @@ export function ContactForm({ locale }: LocaleProps) {
 
   const email = process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'hello@avatar.net.id'
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const brief = buildMailtoBrief({
+  function buildFullBrief() {
+    const contextLines = [
+      organization ? `Organization: ${organization}` : '',
+      `Category: ${INQUIRY_CATEGORY_LABELS[category]}`,
+      projectScope ? `Scope: ${projectScope}` : '',
+      budgetRange ? `Budget: ${budgetRange}` : '',
+      timeline ? `Timeline: ${timeline}` : '',
+      '',
+      message,
+    ]
+      .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+      .join('\n')
+
+    return buildMailtoBrief({
       email,
       name,
       fromEmail,
       topic,
-      message,
+      message: contextLines,
       locale,
     })
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setErrorNote(null)
+    setStatusNote(null)
+    setSubmitting(true)
+
+    try {
+      const response = await fetch('/api/inquiries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          email: fromEmail,
+          organization,
+          category,
+          topic,
+          projectScope,
+          budgetRange,
+          timeline,
+          message,
+          locale,
+          website,
+        }),
+      })
+      const payload = (await response.json()) as {
+        validated?: ValidatedPublicInquiry
+        error?: string
+      }
+
+      if (!response.ok || !payload.validated) {
+        setErrorNote(
+          payload.error ||
+            (locale === 'id'
+              ? 'Periksa kembali isian formulir sebelum mengirim.'
+              : 'Please review the form fields before submitting.'),
+        )
+        return
+      }
+
+      const provider = getOperationsProvider()
+      const saved = await provider.inquiries.createPublicInquiry(payload.validated)
+      setSubmittedRef(saved.referenceCode)
+      setStatusNote(
+        locale === 'id'
+          ? `Inquiry berhasil dicatat dengan kode ${saved.referenceCode}. Tim AVATAR akan meninjau dan menghubungi balik lewat ${fromEmail}.`
+          : `Inquiry recorded under reference ${saved.referenceCode}. AVATAR will review it and reply to ${fromEmail}.`,
+      )
+      setName('')
+      setFromEmail('')
+      setOrganization('')
+      setProjectScope('')
+      setBudgetRange('')
+      setTimeline('')
+      setMessage('')
+    } catch {
+      setErrorNote(
+        locale === 'id'
+          ? `Koneksi penyimpanan sementara tidak tersedia. Kamu tetap bisa klik Buka draf email atau Salin draf brief agar pesanmu langsung sampai ke ${email}.`
+          : `Live intake storage is temporarily unreachable. You can still use Open email draft or Copy brief to send straight to ${email}.`,
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function handleMailtoFallback() {
+    const brief = buildFullBrief()
     setStatusNote(
       locale === 'id'
-        ? `Draf email disiapkan ke ${email} dengan subjek "${brief.subject}". Kalau aplikasi email belum kebuka, klik Salin draf brief.`
-        : `Email draft ready for ${email} with subject "${brief.subject}". If your mail app did not open, hit Copy brief.`,
+        ? `Draf email disiapkan ke ${email} dengan subjek "${brief.subject}".`
+        : `Email draft ready for ${email} with subject "${brief.subject}".`,
     )
     window.location.href = brief.mailtoUrl
   }
 
   async function handleCopyBrief() {
-    const brief = buildMailtoBrief({
-      email,
-      name,
-      fromEmail,
-      topic,
-      message,
-      locale,
-    })
+    const brief = buildFullBrief()
     try {
       await navigator.clipboard.writeText(brief.plainText)
       setCopied(true)
@@ -332,40 +423,121 @@ export function ContactForm({ locale }: LocaleProps) {
   }
 
   return (
-    <form className="contact-form" onSubmit={handleSubmit}>
-      <label>
-        {t.formName}
-        <input
-          name="name"
-          autoComplete="name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={t.namePlaceholder}
-          required
-        />
-      </label>
-      <label>
-        {t.formEmail}
-        <input
-          type="email"
-          name="email"
-          autoComplete="email"
-          value={fromEmail}
-          onChange={(e) => setFromEmail(e.target.value)}
-          placeholder={t.emailPlaceholder}
-          required
-        />
-      </label>
-      <label>
-        {t.formTopic}
-        <select name="topic" value={topic} onChange={(e) => setTopic(e.target.value)}>
-          {t.topics.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-      </label>
+    <form className="contact-form" onSubmit={(e) => void handleSubmit(e)}>
+      {/* Anti-bot honeypot field */}
+      <div className="sr-only" aria-hidden="true">
+        <label>
+          Website
+          <input
+            tabIndex={-1}
+            autoComplete="off"
+            name="website"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <div className="contact-form-row">
+        <label>
+          {t.formName}
+          <input
+            name="name"
+            autoComplete="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={t.namePlaceholder}
+            required
+          />
+        </label>
+        <label>
+          {t.formEmail}
+          <input
+            type="email"
+            name="email"
+            autoComplete="email"
+            value={fromEmail}
+            onChange={(e) => setFromEmail(e.target.value)}
+            placeholder={t.emailPlaceholder}
+            required
+          />
+        </label>
+      </div>
+
+      <div className="contact-form-row">
+        <label>
+          {locale === 'id' ? 'Organisasi / Studio (opsional)' : 'Organization / Studio (optional)'}
+          <input
+            name="organization"
+            autoComplete="organization"
+            value={organization}
+            onChange={(e) => setOrganization(e.target.value)}
+            placeholder={locale === 'id' ? 'Nama kantor, tim, atau proyek' : 'Office, studio, or team name'}
+          />
+        </label>
+        <label>
+          {locale === 'id' ? 'Jenis Pengajuan' : 'Inquiry Type'}
+          <select
+            name="category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value as InquiryCategory)}
+          >
+            {INQUIRY_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {INQUIRY_CATEGORY_LABELS[cat]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="contact-form-row">
+        <label>
+          {t.formTopic}
+          <select name="topic" value={topic} onChange={(e) => setTopic(e.target.value)}>
+            {t.topics.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {locale === 'id' ? 'Ringkasan Ruang Lingkup (opsional)' : 'Project Scope Summary (optional)'}
+          <input
+            name="projectScope"
+            value={projectScope}
+            onChange={(e) => setProjectScope(e.target.value)}
+            placeholder={
+              locale === 'id'
+                ? 'Mis. RADAR 25 device, failover MikroTik, internal app'
+                : 'e.g. RADAR for 25 devices, MikroTik failover, internal tool'
+            }
+          />
+        </label>
+      </div>
+
+      <div className="contact-form-row">
+        <label>
+          {locale === 'id' ? 'Kisaran Budget (opsional)' : 'Budget Range (optional)'}
+          <input
+            name="budgetRange"
+            value={budgetRange}
+            onChange={(e) => setBudgetRange(e.target.value)}
+            placeholder={locale === 'id' ? 'Mis. IDR 15–30 jt atau belum pasti' : 'e.g. $2k–$5k or still scoping'}
+          />
+        </label>
+        <label>
+          {locale === 'id' ? 'Target Waktu (opsional)' : 'Target Timeline (optional)'}
+          <input
+            name="timeline"
+            value={timeline}
+            onChange={(e) => setTimeline(e.target.value)}
+            placeholder={locale === 'id' ? 'Mis. 2 minggu / bulan depan' : 'e.g. 2 weeks / next quarter'}
+          />
+        </label>
+      </div>
+
       <label>
         {t.formMessage}
         <textarea
@@ -377,10 +549,19 @@ export function ContactForm({ locale }: LocaleProps) {
           required
         />
       </label>
+
       <div className="contact-form-actions">
-        <button className="button button-dark" type="submit">
-          {t.submit}
+        <button className="button button-dark" type="submit" disabled={submitting}>
+          {submitting
+            ? locale === 'id'
+              ? 'Mengirim...'
+              : 'Submitting...'
+            : t.submit}
           <ArrowUpRight size={17} />
+        </button>
+        <button className="button button-outline" type="button" onClick={handleMailtoFallback}>
+          <Mail size={15} />
+          {locale === 'id' ? 'Buka draf email' : 'Open email draft'}
         </button>
         <button className="button button-outline" type="button" onClick={() => void handleCopyBrief()}>
           {copied ? <Check size={15} /> : <Copy size={15} />}
@@ -393,10 +574,17 @@ export function ContactForm({ locale }: LocaleProps) {
               : 'Copy brief'}
         </button>
       </div>
-      {statusNote && (
-        <p className="form-status" role="status">
-          {statusNote}
+
+      {errorNote && (
+        <p className="form-status form-status-error" role="alert">
+          {errorNote}
         </p>
+      )}
+      {statusNote && (
+        <div className="form-status form-status-ok" role="status">
+          {submittedRef ? <strong>REF // {submittedRef}</strong> : null}
+          <p>{statusNote}</p>
+        </div>
       )}
       <p className="form-note">{t.note}</p>
     </form>

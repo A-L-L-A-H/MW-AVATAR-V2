@@ -7,6 +7,7 @@ const monorepoRoot = path.join(__dirname, '../..')
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: monorepoRoot,
+  transpilePackages: ['@avatar/ui'],
   turbopack: {
     root: monorepoRoot,
   },

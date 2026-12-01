@@ -19,7 +19,9 @@
       }
     ],
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "@avatar/ui": ["../../packages/ui/src/index.ts"],
+      "@avatar/ui/*": ["../../packages/ui/*"]
     }
   },
   "include": [

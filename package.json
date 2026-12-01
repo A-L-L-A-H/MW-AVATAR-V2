@@ -3,23 +3,28 @@
   "version": "0.1.0",
   "private": true,
   "workspaces": [
-    "apps/web"
+    "apps/web",
+    "packages/*"
   ],
   "scripts": {
     "dev": "npm --prefix apps/web run dev",
     "build": "npm --prefix apps/web run build",
     "start": "npm --prefix apps/web run start",
     "lint": "npm --prefix apps/web run lint",
-    "test:web": "npx --yes tsx --test apps/web/lib/radar-engine.test.ts",
+    "rules:lint": "eslint firestore.rules",
+    "test:web": "npx --yes tsx --test apps/web/lib/radar-engine.test.ts apps/web/lib/workshop-utils.test.ts apps/web/lib/domain/operations.test.ts",
     "radar:build": "cd apps/radar && go build -o bin/radar ./cmd/radar",
     "radar:test": "cd apps/radar && go test -v ./...",
     "radar:serve": "cd apps/radar && go run ./cmd/radar serve"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@vercel/analytics": "1.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "eslint": "^10.16.0",
+    "firebase": "^13.4.0",
     "lucide-react": "^1.16.0",
     "next": "16.4.6",
     "react": "^19",
