@@ -21,7 +21,11 @@
     "paths": {
       "@/*": ["./*"],
       "@avatar/ui": ["../../packages/ui/src/index.ts"],
-      "@avatar/ui/*": ["../../packages/ui/*"]
+      "@avatar/ui/*": ["../../packages/ui/*"],
+      "@avatar/db": ["../../packages/db/src/index.ts"],
+      "@avatar/db/firebase": ["../../packages/db/src/adapters/firebase/index.ts"],
+      "@avatar/db/memory": ["../../packages/db/src/adapters/memory/index.ts"],
+      "@avatar/db/*": ["../../packages/db/*"]
     }
   },
   "include": [

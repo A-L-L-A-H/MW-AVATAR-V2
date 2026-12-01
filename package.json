@@ -12,6 +12,7 @@
     "start": "npm --prefix apps/web run start",
     "lint": "npm --prefix apps/web run lint",
     "rules:lint": "eslint firestore.rules",
+    "test:db": "npx --yes tsx --test packages/db/src/__tests__/repository.test.ts",
     "test:web": "npx --yes tsx --test apps/web/lib/radar-engine.test.ts apps/web/lib/workshop-utils.test.ts apps/web/lib/domain/operations.test.ts",
     "radar:build": "cd apps/radar && go build -o bin/radar ./cmd/radar",
     "radar:test": "cd apps/radar && go test -v ./...",
