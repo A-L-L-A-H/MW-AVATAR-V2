@@ -1,0 +1,6 @@
+# Sample MikroTik RouterOS syslog / DNS / DHCP / CSV metadata for RADAR
+dhcp,info defconf assigned 192.168.88.64 for E4:8D:8C:22:19:01 mikrotik-bench-pc
+dns,packet query from 192.168.88.64: #4410 api.github.com. A
+2026-12-01T10:12:00Z rb5009-workshop src=192.168.88.64 domain=proxy.golang.org rx=31457280 tx=942000
+2026-12-01T10:14:22Z rb5009-workshop src=192.168.88.47 domain=rr3---sn.googlevideo.com rx=128400000 tx=2150000
+192.168.88.21,www.figma.com,19200000,4800000
